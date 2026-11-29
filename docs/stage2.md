@@ -49,3 +49,12 @@ Stage 2's own terrain generation is not counted as "external generation" for the
 `enabled` (true), `radiusFull` (20), `radiusTerrain` (30), `dwellSeconds` (180), `trafficCreditPercent` (50), `trafficMaxSpeed` (0.6), `dwellSampleSeconds` (10), `dwellAnchorRadiusBlocks` (32), `cellSizeChunks` (8), `mergeRadiusChunks` (8), `homeFromBed` (true), `maxHotspotDistanceChunks` (0), `requirePlayerPreload` (false), `maxOpsPerSecond` (8), `maxOpsPerMinute` (1200), `maxTickMs` (30), `warnTotalChunks` (100000), `maxTotalChunks` (0).
 
 Disk: about 9.4 KB per chunk measured on a test world, so about 35 MB for a full 61x61 hotspot. Natural villages and Roguelike dungeons inside the area are generated while the hotspot is worked (their jobs run under their own budgets).
+
+## Home hotspots (API 7)
+
+A mod that knows where players' homes are (Arcana Quest Tweaks) reports them through `ChunkStewardAPI.setHomeHotspots` and turns off bed detection with `setHomeHotspotsManaged(true)` ([api.md](api.md)). A hotspot marked home differs from an ordinary one in three ways:
+- **Radius:** `stage2.homeRadius` (30) chunks populated and one more ring of terrain, instead of `radiusFull` 20 and `radiusTerrain` 30.
+- **Order:** a wavefront. Terrain ring r+1, then populate ring r, then terrain ring r+2, and so on (`Stage2Rings`), so the area around the home is fully populated first and the outer band last; populate ring r always has its +x/+z neighbour ring generated. An ordinary hotspot keeps the two passes (all terrain rings, then all populate rings). A hotspot that was already worked as an ordinary one and is then marked home continues outward from its saved ring progress.
+- **Pool:** the chunks it generates are counted in `homePregenTotal`, not in the total that `maxTotalChunks` and `warnTotalChunks` check. `stage2.warnHomeChunks` and `maxHomeChunks` (0 = off) bound the home pool. A 30-chunk home is up to 61x61 populated chunks, about 35 MB at 9.4 KB per chunk.
+
+Pregenerating a large area fixes its worldgen settings (RTG, ores, structures) at the moment it is generated; later worldgen changes only appear beyond it.

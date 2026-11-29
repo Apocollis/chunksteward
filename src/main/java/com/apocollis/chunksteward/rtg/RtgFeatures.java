@@ -40,6 +40,26 @@ public final class RtgFeatures {
     }
 
     /**
+     * True when the tail's {@code fixLightingAround} for this chunk is skipped because a worker light pass will light it
+     * ({@code separateLight} or {@code postPopulateLight}). The skip is a debt: if no light is installed for the chunk in
+     * time, {@link com.apocollis.chunksteward.server.TailFix} runs the fix then.
+     */
+    public static boolean skipTailLightFix(World world, int chunkX, int chunkZ) {
+        com.apocollis.chunksteward.config.ChunkStewardConfig.Features features =
+                com.apocollis.chunksteward.config.ChunkStewardConfig.features;
+        if (!features.separateLight && !features.postPopulateLight) {
+            return false;
+        }
+        com.apocollis.chunksteward.server.TailFix.register(RtgFeatures::runTailLightFix);
+        com.apocollis.chunksteward.server.TailFix.owe(world, chunkX, chunkZ);
+        return true;
+    }
+
+    private static void runTailLightFix(World world, int chunkX, int chunkZ) {
+        rtg.event.EventHandlerCommon.fixLightingAround(world, new ChunkPos(chunkX, chunkZ));
+    }
+
+    /**
      * True when the RTG classes on the classpath are the build the staged tail was copied from (or a build the config
      * lists). Checked once, from the class files as shipped; false stops staging, never the game.
      */
@@ -173,9 +193,6 @@ public final class RtgFeatures {
                 List<Boolean> eligible = GeneratorChain.probe(server, x, z, (IChunkGenerator) generator);
                 if (GeneratorChain.anyStaged(eligible)) {
                     stages.add(GeneratorChain.stage(server, x, z, eligible, (IChunkGenerator) generator));
-                }
-                if (com.apocollis.chunksteward.config.ChunkStewardConfig.features.lightStage) {
-                    stages.add(GeneratorChain.lightStage(server, x, z));
                 }
                 Runnable finish = new Finish(generator, stage, server, x, z, eligible);
                 FeatureJob job = FeatureLane.submit(server, x, z, stages, finish);

@@ -1,16 +1,7 @@
 package com.apocollis.chunksteward.mixin.depths;
 
-import com.apocollis.chunksteward.depths.DepthsBridge;
-import net.minecraft.world.WorldServer;
-import net.minecraft.world.chunk.Chunk;
 import net.minecraft.world.gen.ChunkProviderServer;
-import net.minecraft.world.gen.IChunkGenerator;
-import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.Shadow;
-import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
  * Depths Update wraps the generator call in {@code ChunkProviderServer.provideChunk} with a handler that, after the
@@ -18,24 +9,12 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  * thread. A terrain worker that already did all of that (see {@code DepthsBridge}) hands the finished chunk over here, so
  * the handler must not run again: the fill would overwrite the carved caves below Y 0.
  *
- * <p>This is injected into the handler Depths merged into {@code ChunkProviderServer} (its name is mangled, so it is
- * matched by a pattern), with a higher priority number so it applies after Depths' own mixin. The config is not
- * required and its injectors are not required: if the injection does not apply, workers do not run the Depths pass
- * ({@code DepthsBridge} looks for this handler) and nothing changes.
+ * <p>CleanMix's regex target selector skips {@code @MixinMerged} methods when {@code maxMatchCount > 1}, so this
+ * mixin acts as a priority-2000 anchor on {@code ChunkProviderServer}; {@code DepthsMixinPlugin.postApply} prepends the
+ * {@code DepthsBridge.tryInstall} early-return directly to Depths' merged {@code *depthsupdate$onGenerateChunk*}
+ * handler after Depths' priority-1000 mixin applies. The config is not required: if the patch does not apply, workers
+ * do not run the Depths pass ({@code DepthsBridge} checks {@code DepthsMixinPlugin.isPatched()}) and nothing changes.
  */
 @Mixin(value = ChunkProviderServer.class, priority = 2000)
 public abstract class MixinDepthsProvide {
-
-    @Shadow
-    @Final
-    private WorldServer world;
-
-    @Inject(method = "/.*depthsupdate\\$onGenerateChunk.*/", at = @At("HEAD"), cancellable = true, remap = false,
-            require = 0)
-    private void chunksteward$depthsSkip(IChunkGenerator generator, int x, int z, CallbackInfoReturnable<Chunk> cir) {
-        Chunk finished = DepthsBridge.tryInstall(generator, this.world, x, z);
-        if (finished != null) {
-            cir.setReturnValue(finished);
-        }
-    }
 }

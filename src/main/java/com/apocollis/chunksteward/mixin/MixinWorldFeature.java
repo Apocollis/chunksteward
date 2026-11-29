@@ -262,8 +262,11 @@ public abstract class MixinWorldFeature {
         FeatureHooks.unsupported("getMapStorage");
     }
 
-    @Inject(method = "getPerWorldStorage()Lnet/minecraft/world/storage/MapStorage;", at = @At("HEAD"))
+    @Inject(method = "getPerWorldStorage()Lnet/minecraft/world/storage/MapStorage;", at = @At("HEAD"), cancellable = true)
     private void chunksteward$featurePerWorldStorage(CallbackInfoReturnable<MapStorage> cir) {
-        FeatureHooks.unsupported("getPerWorldStorage");
+        MapStorage view = com.apocollis.chunksteward.server.ScopeStorage.forCurrentJob();
+        if (view != null) {
+            cir.setReturnValue(view);
+        }
     }
 }

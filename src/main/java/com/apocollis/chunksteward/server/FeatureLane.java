@@ -119,10 +119,9 @@ public final class FeatureLane {
         }
     }
 
-    /** The lock the decoration objects need: a worker holds it for a job, inline decorations take it while staging is on. */
-    /** True when staged populate is on and few jobs wait, so another populate will most likely go to a worker. */
+    /** True when staged populate is on and the feature queue has room, so another populate will most likely go to a worker. */
     static boolean accepting() {
-        return ChunkStewardConfig.features.enabled && held < 24;
+        return FeatureWindow.accepting(ChunkStewardConfig.features.enabled, held, ChunkStewardConfig.features.maxQueued);
     }
 
     public static ReentrantLock decoLock() {
@@ -152,6 +151,21 @@ public final class FeatureLane {
         synchronized (LOCK) {
             for (FeatureJob job : QUEUE) {
                 if (job.holds(dimension, x, z)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** True when any queued staged job's 2x2 write window overlaps chunk (x, z) or one of its eight neighbours. */
+    public static boolean holdsNear(int dimension, int x, int z) {
+        if (held == 0) {
+            return false;
+        }
+        synchronized (LOCK) {
+            for (FeatureJob job : QUEUE) {
+                if (job.dimension == dimension && FeatureWindow.inRead(job.x, job.z, x, z)) {
                     return true;
                 }
             }
@@ -223,6 +237,7 @@ public final class FeatureLane {
             failure = "no worker generator for dimension " + job.dimension;
         } else {
             scope = new FeatureScope(job.world, job.x, job.z, job.window);
+            scope.perWorldStorage = job.perWorldStorage;
             job.scope = scope;
             PipelineMarker.set(true, false);
             PipelineMarker.biome(biome, job.dimension);
@@ -491,28 +506,18 @@ public final class FeatureLane {
         try {
             if (from > 0) {
                 mark = System.nanoTime();
+                PopulateHold.phase = 1;
                 replay(job, state == FeatureJob.DONE ? Integer.MAX_VALUE : job.doneWrites,
                         state == FeatureJob.DONE ? Integer.MAX_VALUE : job.doneChecks);
                 seg[1] = System.nanoTime() - mark;
                 FeatureStats.windowStale(stale);
+                if (ChunkStewardConfig.features.separateLight && state == FeatureJob.DONE && job.scope != null) {
+                    installHeights(job);
+                }
                 if (job.scope != null) {
                     FeatureStats.journalWrites(job.scope.journal.size(), job.scope.journal.distinctWrites());
                 }
             }
-            mark = System.nanoTime();
-            for (int i = 0; i < from; i++) {
-                FeatureStage done = job.stages.get(i);
-                if (done instanceof LightStage) {
-                    // A window chunk changed light-relevantly while the job ran: the worker's light was computed from
-                    // blocks that are gone, so the replayed writes and light checks make it the old way instead.
-                    if (stale > 0) {
-                        ((LightStage) done).discardStale();
-                    } else {
-                        ((LightStage) done).install(job);
-                    }
-                }
-            }
-            seg[2] = System.nanoTime() - mark;
             if (from < job.stages.size()) {
                 boolean decoLock = needsDecorationLock(job);
                 if (decoLock && !holding) {
@@ -524,6 +529,7 @@ public final class FeatureLane {
                 mark = System.nanoTime();
                 try {
                     for (int i = from; i < job.stages.size(); i++) {
+                        PopulateHold.phase = 2;
                         job.stages.get(i).runInline();
                     }
                 } finally {
@@ -535,6 +541,7 @@ public final class FeatureLane {
                 }
             }
             mark = System.nanoTime();
+            PopulateHold.phase = 3;
             job.finish.run();
             seg[5] = System.nanoTime() - mark;
             FeatureStats.count(FeatureStats.APPLIED);
@@ -547,6 +554,7 @@ public final class FeatureLane {
                 DECO.unlock();
             }
             mark = System.nanoTime();
+            PopulateHold.phase = 0;
             PopulateScopes.end(job.world, center);
             seg[0] += System.nanoTime() - mark;
             BlockFalling.fallInstantly = previousFalling;
@@ -555,6 +563,64 @@ public final class FeatureLane {
                 PipelineTrace.event("feature_apply_done", job.dimension, job.x, job.z, "scope " + seg[0] / 1000L
                         + "us replay " + seg[1] / 1000L + "us light " + seg[2] / 1000L + "us decoWait " + seg[3] / 1000L
                         + "us inline " + seg[4] / 1000L + "us finish " + seg[5] / 1000L + "us stale " + stale);
+            }
+        }
+        requestPostLight(job);
+    }
+
+    /**
+     * Queues the chunk's 2x2 write window for a separate worker light pass (default), or an immediate post-populate
+     * worker light job when {@code features.separateLight} is off and {@code features.postPopulateLight} is enabled.
+     */
+    private static void requestPostLight(FeatureJob job) {
+        if (ChunkStewardConfig.features.separateLight) {
+            LightQueue.request(job.world, job.x, job.z);
+            return;
+        }
+        if (!ChunkStewardConfig.features.postPopulateLight) {
+            return;
+        }
+        try {
+            LightAudit.submitPost(job.world, job.x, job.z);
+        } catch (Throwable error) {
+            ChunkSteward.LOGGER.warn("post-populate light not queued at chunk {},{}", job.x, job.z, error);
+        }
+    }
+
+    /**
+     * Separate light pass: the job has no light stage, so the final heights of the columns it wrote are installed with the
+     * replay (neighbouring populates read heights). The light comes later from {@link LightQueue}.
+     */
+    private static void installHeights(FeatureJob job) {
+        final java.util.List<int[]> columns = new java.util.ArrayList<int[]>();
+        job.scope.forEachHeight(new FeatureScope.HeightConsumer() {
+            @Override
+            public void accept(int x, int z, int height) {
+                columns.add(new int[] {x, z, height});
+            }
+        });
+        LightResult heights = new LightResult(job.x, job.z, 0, 0);
+        heights.heightX = new int[columns.size()];
+        heights.heightZ = new int[columns.size()];
+        heights.heightY = new int[columns.size()];
+        for (int c = 0; c < columns.size(); c++) {
+            heights.heightX[c] = columns.get(c)[0];
+            heights.heightZ[c] = columns.get(c)[1];
+            heights.heightY[c] = columns.get(c)[2];
+        }
+        for (int dx = 0; dx < 2; dx++) {
+            for (int dz = 0; dz < 2; dz++) {
+                LightStage.installHeights(job.window[FeatureWindow.index(job.x, job.z, job.x + dx, job.z + dz)], heights, dz * 2 + dx);
+            }
+        }
+        // The heights are final: the hold's per-column relight for them would only run again when something reads the height.
+        if (PopulateHold.enabled()) {
+            for (int[] column : columns) {
+                int cx = column[0] >> 4;
+                int cz = column[1] >> 4;
+                if (cx >= job.x && cx <= job.x + 1 && cz >= job.z && cz <= job.z + 1) {
+                    PopulateHold.heightInstalled(job.window[FeatureWindow.index(job.x, job.z, cx, cz)], column[0], column[1]);
+                }
             }
         }
     }
@@ -568,7 +634,11 @@ public final class FeatureLane {
             if (count++ >= writes) {
                 break;
             }
-            world.setBlockState(BlockPos.fromLong(write.pos), write.state, write.flags);
+            if (write.fluid != null) {
+                FluidReplay.replay(world, BlockPos.fromLong(write.pos), write.state, write.fluid, write.fluidCheck, write.flags);
+            } else {
+                world.setBlockState(BlockPos.fromLong(write.pos), write.state, write.flags);
+            }
         }
         for (long pos : journal.checks(checks)) {
             world.checkLight(BlockPos.fromLong(pos));
@@ -586,6 +656,11 @@ public final class FeatureLane {
         FeatureScope scope = job.scope;
         if (scope != null && category != FeatureStats.INLINE_ERROR && scope.culpritGenerator() != null) {
             GeneratorPolicy.strike(scope.culpritGenerator(), reason);
+        }
+        if (ChunkStewardConfig.features.logAborts && scope != null && scope.abortStack() != null
+                && FeatureStats.firstSeen("stack/" + FeatureStats.reasonKey(reason) + "/" + job.culprit)) {
+            ChunkSteward.LOGGER.info("staged populate abort path: {} (caused by {}){}", FeatureStats.reasonKey(reason),
+                    job.culprit, scope.abortStack());
         }
         if (ChunkStewardConfig.features.logAborts && FeatureStats.firstSeen(category + "/" + job.culprit)) {
             ChunkSteward.LOGGER.info("staged populate at chunk {},{} ran inline: {}{}", job.x, job.z, reason,

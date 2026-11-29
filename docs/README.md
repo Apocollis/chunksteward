@@ -41,6 +41,8 @@ Behavior modeled on the MIT-licensed Modrinth mod Lazy Chunk Load (1.20.1+). Cod
 | `MixinChunk` | `func_150809_p()` HEAD (cancellable) / RETURN | stage gate (light), light timing |
 | `MixinChunkProviderServer` | `func_186025_d` HEAD (cancellable) | random-tick guard (empty chunk) |
 | `MixinChunkProviderServer` | `func_186025_d` at `IChunkGenerator.func_185932_a` INVOKE, before and after | terrain timing, cascade detection, known-generated cache |
+| `MixinChunkProviderServer` | `queueUnload` (`func_189549_a`) HEAD (cancellable) | hold chunks with queued staged populate or pending `PopulateHold` light |
+| `MixinDimensionManager` | `@Redirect` of `WorldServer.saveAllChunks` inside `DimensionManager.unloadWorlds` (`remap = false`) | drain staged populate, flush `PopulateHoldQueue`, clear `LightQueue`/`LightAudit` before pre-unload save |
 | `MixinWorldServer` | `func_147456_g` HEAD/RETURN | brackets the random-tick pass |
 | `MixinWorldServer` | `scheduleUpdate`, `updateBlockTick`, `scheduleBlockUpdate`, `addBlockEvent` HEAD | a feature job that reaches these `WorldServer` overrides aborts |
 | `MixinExtendedBlockStorage` | `set` (`func_177484_a`) HEAD | a feature job that writes a section directly aborts |
@@ -70,7 +72,8 @@ Behavior modeled on the MIT-licensed Modrinth mod Lazy Chunk Load (1.20.1+). Cod
 | `twilight` | `MixinChunkGeneratorTwilightForest`, `MixinChunkGeneratorTwilightVoid`, `MixinTFBiomeHighlands`, `MixinTFBiomeBase` | worker chunks; the highlands biome's per-column top and filler block are held per thread (`ThreadSurfaceBlocks`) instead of in the shared biome fields |
 | `atum` | `MixinChunkGeneratorAtum` | clones the 16×16 surface biomes after `getBiomes` and copies them back before `new Chunk`, so pyramid ground sampling's 10×10 write does not reach the chunk |
 | `MixinChunk` | `IChunkGenerator.func_185931_b` INVOKE, before and after, inside `func_186034_a` | generator populate timing (decoration and structure paste, apart from mod world generators) |
-| `MixinMinecraftServer` | `func_71217_p` HEAD/RETURN, `func_71267_a` HEAD | tick timing, save notice |
+| `MixinMinecraftServer` | `func_71217_p` HEAD/RETURN, `func_71267_a` HEAD, `stopServer` HEAD | tick timing, save notice, drain staged populate and flush pending light holds before stop save |
+| `depths` | `MixinDepthsProvide` (`DepthsMixinPlugin.postApply`) | priority-2000 anchor on `ChunkProviderServer`; `postApply` prepends `DepthsBridge.tryInstall` to Depths' merged `*depthsupdate$onGenerateChunk*` redirect |
 
 `Chunk.onTick` is not hooked: Somnia's coremod rewrites its `checkLight()` call into `SomniaUtil.chunkLightCheck(Chunk)` (overwritten by Arcana Quest Tweaks with a 20-tick throttle for distant chunks), and a redirect there failed at boot in 0.2's first build.
 

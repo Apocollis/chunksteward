@@ -157,7 +157,14 @@ public final class IdlePreload {
             if (TickMonitor.totalEmaMs >= limit || TickMonitor.currentTickMs() >= limit) {
                 continue;
             }
-            if (preloadOne(player, state, tier, cfg)) {
+            boolean loaded;
+            String previousCause = GenCause.set("idle preload");
+            try {
+                loaded = preloadOne(player, state, tier, cfg);
+            } finally {
+                GenCause.restore(previousCause);
+            }
+            if (loaded) {
                 rotate = (rotate + i + 1) % players.size();
                 return;
             }

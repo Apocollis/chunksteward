@@ -46,4 +46,9 @@ final class FeatureWindow {
         int width = READ_HIGH - READ_LOW + 1;
         return width * width;
     }
+
+    /** True when staged populate is enabled and queued jobs remain below the configured capacity. */
+    static boolean accepting(boolean enabled, int queued, int maxQueued) {
+        return enabled && queued < maxQueued;
+    }
 }

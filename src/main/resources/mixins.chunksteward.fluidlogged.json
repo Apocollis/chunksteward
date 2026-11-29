@@ -1,0 +1,10 @@
+{
+  "required": false,
+  "injectors": {"defaultRequire": 1},
+  "minVersion": "0.8",
+  "package": "com.apocollis.chunksteward.mixin.fluidlogged",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": [
+    "MixinFluidloggedUtilsFeature"
+  ]
+}

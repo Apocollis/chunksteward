@@ -3,8 +3,10 @@ package com.apocollis.chunksteward.mixin;
 import com.apocollis.chunksteward.server.FeatureHooks;
 import com.apocollis.chunksteward.server.FeatureLane;
 import com.apocollis.chunksteward.server.GenMetrics;
+import com.apocollis.chunksteward.server.PopulateHold;
 import com.apocollis.chunksteward.server.RandomTickGuard;
 import com.apocollis.chunksteward.server.StageGate;
+import net.minecraft.world.WorldServer;
 import net.minecraft.world.chunk.Chunk;
 import net.minecraft.world.gen.ChunkProviderServer;
 import org.spongepowered.asm.mixin.Mixin;
@@ -82,11 +84,14 @@ public abstract class MixinChunkProviderServer {
         }
     }
 
-    /** A chunk with staged populate work that is not applied yet stays loaded. */
+    /** A chunk with staged populate work that is not applied yet or pending populate light stays loaded. */
     @Inject(method = "queueUnload(Lnet/minecraft/world/chunk/Chunk;)V", at = @At("HEAD"), cancellable = true)
     private void chunksteward$featureHoldUnload(Chunk chunk, CallbackInfo ci) {
-        if (FeatureLane.queued() != 0
-                && FeatureLane.holds(((ChunkProviderServer) (Object) this).world.provider.getDimension(), chunk.x, chunk.z)) {
+        WorldServer world = ((ChunkProviderServer) (Object) this).world;
+        boolean featureHeld = FeatureLane.queued() != 0
+                && FeatureLane.holds(world.provider.getDimension(), chunk.x, chunk.z);
+        boolean lightHeld = PopulateHold.enabled() && PopulateHold.holdUnload(world, chunk);
+        if (featureHeld || lightHeld) {
             ci.cancel();
         }
     }

@@ -39,6 +39,16 @@ final class LightAdapter {
 
     static LightResult compute(WorldServer world, Source source, int cx, int cz, int boundaryCap,
                                FeatureScope heights) {
+        return compute(world, source, cx, cz, boundaryCap, heights, false);
+    }
+
+    /**
+     * {@code fullHeights}: also compute the height of every column of the write window from the final blocks (the y just
+     * above the highest block with light opacity above 0, the rule of {@link ColumnHeights}), for a chunk whose height map
+     * may be stale because a mod deferred its relight. A feature job passes its own writes in {@code heights} instead.
+     */
+    static LightResult compute(WorldServer world, Source source, int cx, int cz, int boundaryCap,
+                               FeatureScope heights, boolean fullHeights) {
         int yLow = 0;
         int yHigh = 256;
         for (int dx = -1; dx <= 2; dx++) {
@@ -62,6 +72,7 @@ final class LightAdapter {
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
         // Vanilla's precipitation height: one above the highest block (from Y 1 up) that blocks movement or is a liquid.
         int[] rainTop = new int[SIZE * SIZE];
+        int[] opaqueTop = fullHeights ? new int[SIZE * SIZE] : null;
         java.util.Arrays.fill(rainTop, -1);
         for (int z = 0; z < SIZE; z++) {
             for (int x = 0; x < SIZE; x++) {
@@ -75,6 +86,10 @@ final class LightAdapter {
                     pos.setPos(wx, wy, wz);
                     if (ring) {
                         engine.fixed[i] = true;
+                        IBlockState state = ringChunk.getBlockState(pos);
+                        if (state != air && state.getBlock() != Blocks.AIR) {
+                            engine.setOpacity(i, state.getLightOpacity(world, pos));
+                        }
                         engine.sky[i] = (byte) (hasSky ? ringChunk.getLightFor(EnumSkyBlock.SKY, pos) : 0);
                         engine.block[i] = (byte) ringChunk.getLightFor(EnumSkyBlock.BLOCK, pos);
                         continue;
@@ -83,7 +98,11 @@ final class LightAdapter {
                     if (state == air || state.getBlock() == Blocks.AIR) {
                         continue;
                     }
-                    engine.setOpacity(i, state.getLightOpacity(world, pos));
+                    int opacity = state.getLightOpacity(world, pos);
+                    engine.setOpacity(i, opacity);
+                    if (opaqueTop != null && opacity > 0) {
+                        opaqueTop[z * SIZE + x] = wy + 1;
+                    }
                     engine.setEmission(i, state.getLightValue(world, pos));
                     if (wy > 0 && (state.getMaterial().blocksMovement() || state.getMaterial().isLiquid())) {
                         rainTop[z * SIZE + x] = wy + 1;
@@ -152,8 +171,11 @@ final class LightAdapter {
             }
         }
 
-        // Cells just outside the window next to a border cell whose light changed.
-        Set<Long> boundary = new LinkedHashSet<Long>();
+        // Cells just outside the window next to a border cell whose light changed, split by channel so the server only
+        // runs checkLightFor(SKY) or checkLightFor(BLOCK) where needed. Skip unlit neighbour chunks: their own light
+        // pass will compute them from scratch, and stale 0 nibbles there otherwise flood checks across border air.
+        Set<Long> skyBoundary = new LinkedHashSet<Long>();
+        Set<Long> blockBoundary = new LinkedHashSet<Long>();
         k = 0;
         int[][] outward = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
         for (int[] cell : borderCells) {
@@ -163,33 +185,59 @@ final class LightAdapter {
                 int i = engine.index(x, y, z);
                 int oldSkyValue = before[k++];
                 int oldBlockValue = before[k++];
-                if (oldSkyValue == engine.sky[i] && oldBlockValue == engine.block[i]) {
+                boolean skyChanged = hasSky && oldSkyValue != engine.sky[i];
+                boolean blockChanged = oldBlockValue != engine.block[i];
+                if (!skyChanged && !blockChanged) {
                     continue;
                 }
                 for (int[] d : outward) {
                     int nx = x + d[0];
                     int nz = z + d[1];
                     if (nx == 0 || nz == 0 || nx == SIZE - 1 || nz == SIZE - 1) {
+                        Chunk ringChunk = source.chunk((x0 + nx) >> 4, (z0 + nz) >> 4);
+                        if (!ringChunk.isLightPopulated()) {
+                            continue;
+                        }
                         int ring = engine.index(nx, y, nz);
-                        int step = Math.max(1, engine.opacity[ring]);
-                        // Only a ring cell that is now wrong: too dark for the inside value, or lit by the inside
-                        // value as it was and that value has dropped. A populate changes most border cells, and
-                        // checking every neighbour of each hit the cap on nearly every job.
-                        boolean wrong = engine.sky[i] - step > engine.sky[ring]
-                                || engine.block[i] - step > engine.block[ring]
-                                || (oldSkyValue - step == engine.sky[ring] && engine.sky[i] < oldSkyValue)
-                                || (oldBlockValue - step == engine.block[ring] && engine.block[i] < oldBlockValue);
-                        if (wrong && boundary.size() < boundaryCap) {
-                            boundary.add(new BlockPos(x0 + nx, yLow + y, z0 + nz).toLong());
+                        int ringOpacity = engine.opacity[ring];
+                        boolean havePacked = false;
+                        long packed = 0L;
+                        if (skyChanged && skyBoundary.size() < boundaryCap
+                                && LightBoundary.isSkyWrong(oldSkyValue, engine.sky[i], engine.sky[ring], ringOpacity)) {
+                            packed = new BlockPos(x0 + nx, yLow + y, z0 + nz).toLong();
+                            havePacked = true;
+                            skyBoundary.add(packed);
+                        }
+                        if (blockChanged && blockBoundary.size() < boundaryCap
+                                && LightBoundary.isBlockWrong(oldBlockValue, engine.block[i], engine.block[ring], ringOpacity)) {
+                            if (!havePacked) {
+                                packed = new BlockPos(x0 + nx, yLow + y, z0 + nz).toLong();
+                            }
+                            blockBoundary.add(packed);
                         }
                     }
                 }
             }
         }
-        result.boundary = new long[boundary.size()];
-        int b = 0;
-        for (Long value : boundary) {
-            result.boundary[b++] = value;
+        result.skyBoundary = toArray(skyBoundary);
+        result.blockBoundary = toArray(blockBoundary);
+        if (opaqueTop != null) {
+            result.heightX = new int[1024];
+            result.heightZ = new int[1024];
+            result.heightY = new int[1024];
+            int c = 0;
+            for (int dz = 0; dz < 2; dz++) {
+                for (int lz = 0; lz < 16; lz++) {
+                    for (int dx = 0; dx < 2; dx++) {
+                        for (int lx = 0; lx < 16; lx++) {
+                            result.heightX[c] = (cx + dx) * 16 + lx;
+                            result.heightZ[c] = (cz + dz) * 16 + lz;
+                            result.heightY[c] = opaqueTop[(1 + dz * 16 + lz) * SIZE + 1 + dx * 16 + lx];
+                            c++;
+                        }
+                    }
+                }
+            }
         }
         if (heights != null) {
             final List<int[]> columns = new ArrayList<int[]>();
@@ -209,6 +257,18 @@ final class LightAdapter {
             }
         }
         return result;
+    }
+
+    private static long[] toArray(Set<Long> set) {
+        if (set.isEmpty()) {
+            return new long[0];
+        }
+        long[] out = new long[set.size()];
+        int b = 0;
+        for (Long value : set) {
+            out[b++] = value;
+        }
+        return out;
     }
 
     private static void pack(byte[] data, int index, int value) {

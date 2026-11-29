@@ -17,16 +17,28 @@ import java.util.List;
  */
 final class FeatureJournal<S> {
 
-    /** One recorded write. */
+    /**
+     * One recorded write. A block write has {@code fluid == null}. A fluid write (Fluidlogged API's
+     * {@code setFluidState_Internal}) carries the fluid state object, and {@code state} is the block state it was
+     * called with; {@code fluidCheck} is that call's boolean argument. Both kinds replay in the order they were made.
+     */
     static final class Write<S> {
         final long pos;
         final S state;
         final int flags;
+        final Object fluid;
+        final boolean fluidCheck;
 
         Write(long pos, S state, int flags) {
+            this(pos, state, flags, null, false);
+        }
+
+        Write(long pos, S state, int flags, Object fluid, boolean fluidCheck) {
             this.pos = pos;
             this.state = state;
             this.flags = flags;
+            this.fluid = fluid;
+            this.fluidCheck = fluidCheck;
         }
     }
 
@@ -68,6 +80,11 @@ final class FeatureJournal<S> {
     void write(long pos, S state, int flags) {
         writes.add(new Write<S>(pos, state, flags));
         overlay.put(pos, state);
+    }
+
+    /** Records a fluid write in order with the block writes. It does not change what {@link #overlay} answers. */
+    void writeFluid(long pos, S blockState, Object fluid, boolean check, int flags) {
+        writes.add(new Write<S>(pos, blockState, flags, fluid, check));
     }
 
     /** The state this job last wrote at {@code pos}, or null when it has not written there. */

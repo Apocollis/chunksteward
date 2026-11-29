@@ -19,7 +19,7 @@ import com.apocollis.chunksteward.server.PacingView;
  */
 public final class ChunkStewardAPI {
     /** Incremented when methods are added. Never changes the meaning of an existing method. */
-    public static final int API_VERSION = 5;
+    public static final int API_VERSION = 7;
 
     private ChunkStewardAPI() {
     }
@@ -141,5 +141,44 @@ public final class ChunkStewardAPI {
      */
     public static void registerPopulateScope(PopulateScope scope) {
         PacingView.registerPopulateScope(scope);
+    }
+
+    /**
+     * Chunk Steward records, holds and replays populate light itself ({@code features.populateHold} is on): a mod that
+     * did the same (Arcana Quest Tweaks' populate relight) should stand down, or both would record. Stable for a
+     * session; read it once the server is starting. (Version 6.)
+     */
+    /**
+     * While true, Chunk Steward does not create stage 2 hotspots from players' beds: the calling mod reports the home
+     * locations itself through {@link #setHomeHotspots}. Session-only; set it at server start before the first report.
+     * (Version 7.)
+     */
+    public static void setHomeHotspotsManaged(boolean managed) {
+        PacingView.setHomeHotspotsManaged(managed);
+    }
+
+    /**
+     * The complete set of home chunks of one dimension, packed with {@code ChunkPos.asLong}. Chunk Steward keeps its
+     * stage 2 home hotspots equal to it: a home gets a hotspot (a hotspot already within {@code stage2.mergeRadiusChunks}
+     * is marked home instead), worked out to {@code stage2.homeRadius}, inner rings first; a home no longer reported loses
+     * the mark, and its hotspot is removed if the API created it. Idempotent; call it whenever the homes change. A
+     * dimension that is not loaded yet is applied when it loads. Ignored when {@code stage2.acceptApiHotspots} is false.
+     * Call on the server thread. (Version 7.)
+     */
+    public static void setHomeHotspots(int dimension, long[] chunkPositions) {
+        PacingView.setHomeHotspots(dimension, chunkPositions);
+    }
+
+    public static boolean providesPopulateRelight() {
+        return PacingView.providesPopulateRelight();
+    }
+
+    /**
+     * The chunk, or any of its eight neighbours, still waits for populate light: Chunk Steward holds a record for it or
+     * a worker light pass for its tile is queued. Replaces a mod's own "pending near" test while
+     * {@link #providesPopulateRelight()} is true. Call on the server thread. (Version 6.)
+     */
+    public static boolean isLightPending(net.minecraft.world.World world, int chunkX, int chunkZ) {
+        return PacingView.lightPending(world, chunkX, chunkZ);
     }
 }

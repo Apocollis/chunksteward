@@ -21,6 +21,7 @@ final class PopulateScopes {
     }
 
     static void begin(World world, Chunk chunk) {
+        PopulateHold.beginResume(world, chunk);
         for (PopulateScope scope : LIST) {
             try {
                 scope.begin(world, chunk);
@@ -31,6 +32,10 @@ final class PopulateScopes {
     }
 
     static void lightInstalled(World world, Chunk chunk) {
+        TailFix.settle(world, chunk.x, chunk.z);
+        if (PopulateHold.enabled()) {
+            PopulateHold.dropPending(chunk);
+        }
         for (PopulateScope scope : LIST) {
             try {
                 scope.lightInstalled(world, chunk);
@@ -48,6 +53,9 @@ final class PopulateScopes {
             } catch (Throwable failed) {
                 ChunkSteward.LOGGER.warn("populate scope end failed", failed);
             }
+        }
+        if (PopulateHold.enabled()) {
+            PopulateHold.end(chunk);
         }
     }
 }

@@ -52,6 +52,21 @@ class FeatureStatsTest {
     }
 
     @Test
+    void formatStackSkipsTheLeadingHookFramesAndCapsTheLength() {
+        StackTraceElement[] stack = {
+                new StackTraceElement("com.apocollis.chunksteward.server.FeatureScope", "abort", "S.java", 1),
+                new StackTraceElement("com.apocollis.chunksteward.server.FeatureHooks", "unsupported", "H.java", 2),
+                new StackTraceElement("net.minecraft.world.World", "markAndNotifyBlock", "World.java", 3),
+                new StackTraceElement("git.mod.Util", "setFluidState", "U.java", 4),
+                new StackTraceElement("com.apocollis.chunksteward.server.FeatureLane", "run", "L.java", 5),
+        };
+        String text = FeatureStats.formatStack(stack, 2);
+        assertEquals("\n    at net.minecraft.world.World.markAndNotifyBlock(World.java:3)"
+                + "\n    at git.mod.Util.setFluidState(U.java:4)", text);
+        assertEquals("", FeatureStats.formatStack(new StackTraceElement[0], 5));
+    }
+
+    @Test
     void applyBreakdownIsEmptyWithoutJobs() {
         assertEquals("", FeatureStats.formatApply(new long[FeatureStats.APPLY_SEGMENTS], 0, 0, 0, 0, 0, 0));
     }

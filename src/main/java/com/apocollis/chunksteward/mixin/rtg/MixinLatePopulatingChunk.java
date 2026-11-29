@@ -90,6 +90,9 @@ public abstract class MixinLatePopulatingChunk {
     @Inject(method = "doPopulate(Lnet/minecraft/world/chunk/Chunk;Lnet/minecraft/world/gen/IChunkGenerator;)V",
             at = @At("HEAD"), remap = false)
     private static void chunksteward$stageBegin(Chunk chunk, IChunkGenerator generator, CallbackInfo ci) {
+        if (com.apocollis.chunksteward.server.PopulateHold.enabled()) {
+            com.apocollis.chunksteward.server.PopulateHold.begin(chunk.getWorld(), chunk);
+        }
         RtgFeatures.enterDoPopulate();
     }
 
@@ -97,6 +100,9 @@ public abstract class MixinLatePopulatingChunk {
             at = @At("RETURN"), remap = false)
     private static void chunksteward$stageEnd(Chunk chunk, IChunkGenerator generator, CallbackInfo ci) {
         RtgFeatures.exitDoPopulate(chunk);
+        if (com.apocollis.chunksteward.server.PopulateHold.enabled()) {
+            com.apocollis.chunksteward.server.PopulateHold.end(chunk);
+        }
     }
 
     /** The mod generators run after the staged decorations are applied, from the job's finish. */

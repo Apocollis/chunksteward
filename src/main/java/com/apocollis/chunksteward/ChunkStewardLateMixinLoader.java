@@ -45,6 +45,8 @@ public class ChunkStewardLateMixinLoader implements ILateMixinLoader {
                 "com/shinoow/beneath/common/world/gen/ChunkProviderDeepDank.class");
         DIMENSION_CONFIGS.put("mixins.chunksteward.betweenlands.json",
                 "thebetweenlands/common/world/gen/ChunkGeneratorBetweenlands.class");
+        DIMENSION_CONFIGS.put("mixins.chunksteward.fluidlogged.json",
+                "git/jbredwards/fluidlogged_api/api/util/FluidloggedUtils.class");
         DIMENSION_CONFIGS.put("mixins.chunksteward.emptiness.json",
                 "thecodex6824/thaumicaugmentation/common/world/ChunkGeneratorEmptiness.class");
     }

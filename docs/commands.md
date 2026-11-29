@@ -27,10 +27,16 @@
 
 | Command | Does |
 | --- | --- |
-| `hotspots list` | hotspots in your dimension: id, chunk and block coordinates, source (bed, dwell, manual), ring progress or done, chunks generated and populated, minutes since last worked; sorted by distance from you |
+| `hotspots list` | hotspots in your dimension: id, chunk and block coordinates, source (bed, dwell, manual, home; `+home` on a hotspot of another source that is also a player home), its own terrain and populate radius, ring progress or done, chunks generated and populated, minutes since last worked; sorted by distance from you |
 | `hotspots here` | dwell in your cell and the 3x3 around it against the threshold, whether a hotspot is within the merge radius, and the five cells with the most dwell (for tuning `dwellMinutes`) |
 | `hotspots add [x z]` | adds a manual hotspot at your chunk or the given chunk coordinates (merged into an existing one within `mergeRadiusChunks`) |
 | `hotspots remove <id>` | removes the record and the dwell counters around it, so the same stay does not create it again. Generated chunks are kept |
 | `hotspots reset <id>` | restarts the hotspot's ring progress; existing chunks are only loaded and skipped |
 
 Tab completion covers the subcommands.
+
+## Client command
+
+| Command | Use |
+| --- | --- |
+| `/csgrass [radius]` | client side: scans the loaded chunks within `radius` (default 4, at most 12) and reports how many have grass that would render untinted, split by where the terrain came from, with the worst chunks and one good one; also logged as `grass trace`. See `logging.grassTrace` for the automatic per-chunk trace |

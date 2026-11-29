@@ -36,21 +36,46 @@ public final class FeatureStats {
     static final int GEN_DEMOTED = 13;
     /** A second populate of a chunk object that already populated, blocked. */
     static final int REPEAT_BLOCKED = 14;
-    static final int LIGHT_INSTALLED = 15;
-    static final int LIGHT_FALLBACK = 16;
-    static final int LIGHT_BOUNDARY = 17;
-    static final int AUDIT_FIXED = 18;
-    static final int AUDIT_CLEAN = 19;
-    static final int AUDIT_CHANGED = 20;
-    static final int AUDIT_FAILED = 21;
-    static final int AUDIT_CHUNKS = 22;
+    static final int LIGHT_BOUNDARY = 15;
+    static final int AUDIT_FIXED = 16;
+    static final int AUDIT_CLEAN = 17;
+    static final int AUDIT_CHANGED = 18;
+    static final int AUDIT_FAILED = 19;
+    static final int AUDIT_CHUNKS = 20;
     /** A finished job passed over for a tick because a worker held the decoration lock it needs. */
-    static final int DEFERRED = 23;
+    static final int DEFERRED = 21;
     /** A job applied ahead of an older one that could not go yet (unfinished, or waiting for the decoration lock). */
-    static final int AHEAD = 24;
-    /** A job's worker light dropped because its window changed light-relevantly before the apply. */
-    static final int LIGHT_STALE = 25;
-    private static final int COUNTERS = 26;
+    static final int AHEAD = 22;
+    /** A post-populate light job installed (the worker's light and heights for a window). */
+    static final int POST_LIGHT_INSTALLED = 23;
+    /** A post-populate light job dropped because a chunk changed, unloaded or failed. */
+    static final int POST_LIGHT_DROPPED = 24;
+    /** A tile of chunks handed to a worker for the separate light pass. */
+    static final int LIGHT_PASSES = 25;
+    /** A dropped light pass queued again. */
+    static final int POST_LIGHT_RETRIED = 26;
+    /** A chunk's light installed from a worker result (any path). */
+    static final int LIGHT_CHUNK_INSTALLS = 27;
+    /** Of those, a chunk that had no light yet; installs minus this is repeat light on a chunk already lit. */
+    static final int LIGHT_CHUNK_FIRST = 28;
+    /** RTG's tail light fix skipped for a staged chunk because a worker light pass will light it. */
+    static final int TAIL_FIX_SKIPPED = 29;
+    /** Of those, one whose light did not arrive in time, so the fix ran after all. */
+    static final int TAIL_FIX_LATE = 30;
+    /** Why a separate light pass was dropped (they add up to the dropped count). */
+    static final int DROP_FAILED = 31;
+    static final int DROP_UNLOADED = 32;
+    static final int DROP_HELD = 33;
+    /** A chunk of the tile's own 2x2 changed light-relevantly while the pass ran or waited. */
+    static final int DROP_OWN = 34;
+    /** Only a chunk of the outer read ring changed. */
+    static final int DROP_RING = 35;
+    /** A tile that never became runnable (a chunk of its window was not loaded) was given up. */
+    static final int DROP_ABANDONED = 36;
+    /** A pass that installed on a retry, and a dropped pass that had used all its tries. */
+    static final int RETRY_INSTALLED = 37;
+    static final int RETRY_EXHAUSTED = 38;
+    private static final int COUNTERS = 39;
 
     private static final AtomicLongArray INTERVAL = new AtomicLongArray(COUNTERS);
     private static final AtomicLongArray TOTAL = new AtomicLongArray(COUNTERS);
@@ -101,6 +126,19 @@ public final class FeatureStats {
     private static final AtomicLong STALE_JOBS = new AtomicLong();
     private static final AtomicLong STALE_CHUNKS = new AtomicLong();
     private static final AtomicLong DEFER_MAX = new AtomicLong();
+    private static final AtomicLong LAG_NANOS = new AtomicLong();
+    private static final AtomicLong LAG_COUNT = new AtomicLong();
+    private static final AtomicLong LAG_MAX = new AtomicLong();
+
+    /** Time from a populate being applied to its light being installed, for a separate light pass. */
+    static void lightLag(long nanos) {
+        LAG_NANOS.addAndGet(nanos);
+        LAG_COUNT.incrementAndGet();
+        long seen;
+        while (nanos > (seen = LAG_MAX.get()) && !LAG_MAX.compareAndSet(seen, nanos)) {
+            // retry
+        }
+    }
 
     /** A job applied after waiting {@code ticks} server ticks for the decoration lock. */
     static void deferredFor(int ticks) {
@@ -170,6 +208,27 @@ public final class FeatureStats {
             }
             cell[0]++;
         }
+    }
+
+    /**
+     * The first {@code limit} frames of a stack as indented lines, leaving out the leading Chunk Steward frames (the
+     * hook that aborted) so the first line is the call that reached it.
+     */
+    static String formatStack(StackTraceElement[] stack, int limit) {
+        StringBuilder out = new StringBuilder();
+        int shown = 0;
+        boolean leading = true;
+        for (StackTraceElement frame : stack) {
+            if (leading && frame.getClassName().startsWith("com.apocollis.chunksteward.")) {
+                continue;
+            }
+            leading = false;
+            if (shown++ == limit) {
+                break;
+            }
+            out.append("\n    at ").append(frame);
+        }
+        return out.toString();
     }
 
     /** The most distinct reason + class pairs kept, so a stream of odd reasons cannot grow the map. */
@@ -301,10 +360,34 @@ public final class FeatureStats {
                     .append(", demoted ").append(n[GEN_DEMOTED])
                     .append(" (").append(GeneratorPolicy.demotedCount()).append(" in session)");
         }
-        if (ChunkStewardConfig.features.lightStage) {
-            out.append("; light stage installed ").append(n[LIGHT_INSTALLED]).append(", fell back ").append(n[LIGHT_FALLBACK])
-                    .append(", stale discarded ").append(n[LIGHT_STALE])
-                    .append(", boundary checks ").append(n[LIGHT_BOUNDARY]);
+        if (ChunkStewardConfig.features.postPopulateLight || ChunkStewardConfig.features.separateLight) {
+            long lagJobs = LAG_COUNT.getAndSet(0L);
+            long lagNanos = LAG_NANOS.getAndSet(0L);
+            out.append("; light pass: queued ").append(LightQueue.pending())
+                    .append(", submitted ").append(n[LIGHT_PASSES])
+                    .append(", installed ").append(n[POST_LIGHT_INSTALLED])
+                    .append(", dropped ").append(n[POST_LIGHT_DROPPED])
+                    .append(" (retried ").append(n[POST_LIGHT_RETRIED]).append(')')
+                    .append(", boundary checks ").append(n[LIGHT_BOUNDARY])
+                    .append(", populate to light avg ").append(avgMs(lagNanos, lagJobs))
+                    .append(" ms max ").append(String.format("%.0f", LAG_MAX.getAndSet(0L) / 1.0e6)).append(" ms");
+            out.append("; light pass drops: worker failed ").append(n[DROP_FAILED])
+                    .append(", unloaded ").append(n[DROP_UNLOADED])
+                    .append(", held by a staged job ").append(n[DROP_HELD])
+                    .append(", own chunks changed ").append(n[DROP_OWN])
+                    .append(", outer ring only ").append(n[DROP_RING])
+                    .append(", abandoned ").append(n[DROP_ABANDONED])
+                    .append("; retries installed ").append(n[RETRY_INSTALLED])
+                    .append(", out of tries ").append(n[RETRY_EXHAUSTED]);
+            out.append("; light chunk installs ").append(n[LIGHT_CHUNK_INSTALLS])
+                    .append(" (first lights ").append(n[LIGHT_CHUNK_FIRST]).append(')');
+        }
+        if (n[TAIL_FIX_SKIPPED] > 0 || n[TAIL_FIX_LATE] > 0) {
+            out.append("; rtg tail light fix skipped ").append(n[TAIL_FIX_SKIPPED])
+                    .append(", run later ").append(n[TAIL_FIX_LATE]);
+        }
+        if (ChunkStewardConfig.features.populateHold) {
+            out.append("; ").append(PopulateHold.reportAndReset());
         }
         out.append("; worker avg ").append(avgMs(workNanos, workJobs))
                 .append(" ms over ").append(workJobs)

@@ -58,26 +58,45 @@ The staged tail is a copy of RTG-Plus 9.0.3. Staging runs only when the SHA-256 
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `enabled` | false | Stage RTG's decorations. |
-| `maxQueued` | 8 | Chunks waiting for their staged work. Past this a populate runs inline. |
+| `maxQueued` | 24 | Chunks waiting for their staged work (also the threshold `FeatureLane.accepting` / `FeatureWindow.accepting` uses). Past this a populate runs inline. |
 | `promoteMs` | 6 | Milliseconds per tick for applying finished jobs (at least one). |
 | `maxWaitSeconds` | 10 | A job older than this is run inline. |
-| `logAborts` | true | Log why a job fell back to the server thread, once per reason and mod class. |
+| `logAborts` | true | Log why a job fell back to the server thread, once per reason and mod class, with the call stack of the abort (`staged populate abort path:`, 18 frames). |
 | `modGenerators` | true | Run the mod `IWorldGenerator`s of staged chunks on a worker too (with `enabled`). |
 | `serverOnlyGenerators` | AstralSorcery, Thaumcraft, Thaumcraft Fix, Betweenlands, Recurrent Complex | Generator classes (full name, or package prefix ending in a dot) that always run on the server thread. An existing cfg keeps its old list. |
-| `lightStage` | false | Experimental: compute the 2x2 window's light on the worker and install it ([staged-light.md](staged-light.md)). |
-| `lightBoundaryChecks` | 4096 | Most cells outside the window checked after a worker light install. |
+| `separateLight` | true | Compute a staged chunk's light once on a worker after its blocks are final ([staged-light.md](staged-light.md)). |
+| `postPopulateLight` | false | Fallback post-populate worker light when `separateLight` is explicitly turned off. |
+| `populateHold` | true | Record, hold, and replay populate light (API 6; replaces Arcana Quest Tweaks' recorder). |
+| `populateHoldImmediateChunks` | 1 | Populated chunks within this radius of a player replay at populate return (-1 = never). |
+| `populateHoldNearChunks` | 4 | Queued chunks within this radius drain first with an 8 ms slice. |
+| `populateHoldMaxAgeTicks` | 600 | Maximum ticks a queued chunk waits before immediate replay. |
+| `populateHoldLightSettleTicks` | 300 | Distant settle threshold while waiting for `separateLight`. |
+| `populateHoldNearSettleTicks` | 100 | Near-player settle ticks before replaying ahead of `separateLight`. |
+| `lightWaitTicks` | 60 | Ticks a 2x2 light tile waits for its 3x3 writing populates before running anyway. |
+| `lightRetries` | 3 | Retries for a post-populate light tile dropped due to chunk changes. |
+| `lightBoundaryChecks` | 4096 | Most cells outside the window checked per channel after a worker light install. |
+| `lightAuditEnabled` | true | Periodically run idle-priority `LightAudit` checks over settled 2x2 tiles around players. |
+| `lightAuditIntervalTicks` | 20 | Ticks between periodic light audit scan attempts. |
+| `lightAuditRadiusChunks` | 6 | Square chunk radius around each player scanned by periodic light audits. |
+| `lightAuditTilesPerRun` | 2 | Maximum 2x2 tiles queued per periodic light audit run. |
 | `demoteAfterAborts` | 3 | Aborts or errors in one generator class before it is demoted for the session. |
 | `extraRtgClassHashes` | empty | SHA-256 of RTG classes the staged tail may also run with. |
 
 The status log has a `staged populate:` line each interval: queued, submitted, on worker, applied, inline by reason (tile entity, outside window, unsupported, timeout, error), not staged by reason (queue full, chunk not loaded, busy), mod generators staged / inline / demoted, average worker and wait time, and since the start of the session the mod classes behind the aborts and the worker time by generator. The Forge event bus logs an abort that passes through an event listener as an error with a stack trace; those lines are dropped (`FeatureLogFilter`), the abort is counted here.
 `World.immediateBlockTick` (vanilla and mod liquid springs, `WorldGenLiquids`, `WorldGenHellLava`) runs the block tick in a job without setting `scheduledUpdatesAreImmediate`: that field is shared with the server thread, and the tick aborting on `scheduleUpdate` used to leave it set. The flag's only readers, `scheduleUpdate` and `updateBlockTick`, abort a job before they look at it, so the job behaves as before; the spring's writes are still journaled. Outside a job the call runs vanilla's sequence with the flag cleared in a `finally`.
-When the light stage computed a job's light but a chunk of its window changed light-relevantly after submit (`ChunkChanges`, counted before the replay so the replay's own writes do not count), the apply drops the worker's light (`stale discarded`) and lets the replayed writes' light checks and the mods' deferred relight settle it, as for a job whose light stage fell back.
+`features.separateLight` (default `true`): light runs as a separate final pass after the job applies. At apply, `FeatureLane.installHeights` installs the final precipitation heights of the columns the job wrote (neighbouring populates read heights), and `LightQueue` requests light for each aligned 2x2 tile its write window touches. A tile is handed to a worker (`LightAudit.submitPost`) when the 3x3 chunks that write it are loaded, terrain populated and not held by a staged job (`LightGate`), or after `lightWaitTicks`; a dropped pass is tried again up to `lightRetries`. With `features.populateHold` (default `true`), Chunk Steward holds unlit chunks unsent and drops their pending records when `LightAudit.applyPost` installs worker light.
+
+`getPerWorldStorage()` in a job returns `ScopeStorage`, a read-only view of the objects for the ids in `features.perWorldStorageReadable`. The read race is limited to plain fields the server thread updates; a mod that changes such data from a generator must not be listed.
+
+A Fluidlogged API fluid write from a job (`setFluidState_Internal`) is journaled with the block writes and replayed through the real call on the server thread, so the live chunk capability is not touched from a worker. A job does not see its own fluid writes when it reads the fluid state back (only block writes are overlaid).
+
+With `features.separateLight` disabled and `features.postPopulateLight` enabled, a staged job gets a one-shot `LightAudit.submitPost` job over its final blocks.
 
 A finished job whose inline stages need the decoration lock does not block the server thread for it. `onTickEnd` scans the queue oldest first (`ApplyDeferral.pick`) and calls `DECO.tryLock()` for a candidate that needs it; when a worker holds the lock the job is passed over for this tick (`deferred applies`), and after 40 deferrals (`ApplyDeferral.MAX_DEFERRALS`) the server takes the lock by blocking, as `drain` and `drainAll` always do. A job that cannot go yet, because it is still running on a worker or is waiting for the lock, does not hold back a later job whose 4x4 read window does not overlap its own (`applied ahead`): the two read and write different chunks, so the order changes no block. A later job whose window overlaps keeps its place behind the earlier one.
 
 The status line lists the five most common fallback reasons as `abort reasons (session) reason <- class xN`. Coordinates are dropped from the reason, so all `write outside the window` aborts of one class count together.
 
-The `staged populate:` line also splits the server-thread apply time: `(scope X, replay X, light X, decoWait X, inline X, finish X, other X)` in ms per applied job, where `scope` is `PopulateScopes` begin and end, `replay` the recorded block writes, `light` `LightStage.install`, `decoWait` the wait for the decoration lock (zero when the job needs none), `inline` the stages run on the server thread, `finish` the RTG tail and server-only generators, and `other` the apply time outside those (it includes the `feature_apply` trace string, which is built even with tracing off). `journal writes N, distinct M` counts the whole journal of each replayed job against its distinct positions, so `N - M` is what coalescing the replay could skip. `light-relevant stale windows J (chunks C)` counts jobs, and window chunks, whose block changes affecting light (opacity or emission) happened between submit and apply. Crops and fluids do not count, and an earlier job in the lane applying into a neighbour does, so read it as the staleness a light-stage guard would face. With `logging.pipelineTrace` each apply also writes a `feature_apply_done` row with the segments in microseconds.
+The `staged populate:` line also splits the server-thread apply time: `(scope X, replay X, light X, decoWait X, inline X, finish X, other X)` in ms per applied job, where `scope` is `PopulateScopes` begin and end, `replay` the recorded block writes, `light` inline light work if any, `decoWait` the wait for the decoration lock (zero when the job needs none), `inline` the stages run on the server thread, `finish` the RTG tail and server-only generators, and `other` the apply time outside those (it includes the `feature_apply` trace string, which is built even with tracing off). `journal writes N, distinct M` counts the whole journal of each replayed job against its distinct positions, so `N - M` is what coalescing the replay could skip. `light-relevant stale windows J (chunks C)` counts jobs, and window chunks, whose block changes affecting light (opacity or emission) happened between submit and apply. Crops and fluids do not count, and an earlier job in the lane applying into a neighbour does, so read it as the staleness a light-stage guard would face. With `logging.pipelineTrace` each apply also writes a `feature_apply_done` row with the segments in microseconds.
 
 ## Repeat populates
 

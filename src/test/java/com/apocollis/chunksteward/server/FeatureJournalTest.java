@@ -72,6 +72,25 @@ class FeatureJournalTest {
     }
 
     @Test
+    void fluidWritesReplayInOrderWithBlockWritesAndLeaveTheOverlayAlone() {
+        FeatureJournal<String> journal = new FeatureJournal<>();
+        long a = FeatureJournal.pack(1, 64, 1);
+        Object water = new Object();
+        journal.write(a, "stone", 2);
+        journal.writeFluid(a, "stone", water, true, 3);
+        journal.write(a, "air", 2);
+        assertEquals(3, journal.size());
+        assertEquals("air", journal.overlay(a));
+        assertEquals(1, journal.distinctWrites());
+        FeatureJournal.Write<String> fluid = journal.writes().get(1);
+        assertEquals(water, fluid.fluid);
+        assertEquals(true, fluid.fluidCheck);
+        assertEquals(3, fluid.flags);
+        assertEquals(null, journal.writes().get(0).fluid);
+        assertEquals(null, journal.writes().get(2).fluid);
+    }
+
+    @Test
     void writesKeepOrderAndFlags() {
         FeatureJournal<String> journal = new FeatureJournal<>();
         journal.write(FeatureJournal.pack(1, 1, 1), "a", 3);

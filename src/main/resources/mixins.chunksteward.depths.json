@@ -2,7 +2,9 @@
   "required": false,
   "injectors": {"defaultRequire": 0},
   "minVersion": "0.8",
+  "refmap": "mixins.chunksteward.refmap.json",
   "package": "com.apocollis.chunksteward.mixin.depths",
+  "plugin": "com.apocollis.chunksteward.depths.DepthsMixinPlugin",
   "compatibilityLevel": "JAVA_21",
   "mixins": [
     "MixinDepthsProvide"

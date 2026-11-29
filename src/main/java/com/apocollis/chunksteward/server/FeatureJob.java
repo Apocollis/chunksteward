@@ -40,6 +40,8 @@ public final class FeatureJob {
     volatile long workNanos;
     /** Server ticks this finished job was passed over because a worker held the decoration lock it needs. */
     int deferrals;
+    /** Read-only view of the per-world saved data, made on the server thread when the job was accepted; may be null. */
+    final ScopeStorage perWorldStorage;
     /** The {@code onTickEnd} count of the tick that last deferred this job, so one tick counts once. */
     long deferTick;
     /** {@link ChunkChanges} of each window chunk when the job was created; compared before the replay. */
@@ -55,6 +57,7 @@ public final class FeatureJob {
         this.window = window;
         this.stages = stages;
         this.finish = finish;
+        this.perWorldStorage = ScopeStorage.of(world);
         this.submitChanges = new int[window.length];
         for (int i = 0; i < window.length; i++) {
             submitChanges[i] = ((ChunkChanges) window[i]).chunksteward$changes();

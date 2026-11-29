@@ -61,6 +61,7 @@ public final class Stage2Pregen {
     private static int rotate;
     private static double tokens;
     private static boolean warned;
+    private static boolean warnedHome;
 
     private static long statGenerated;
     private static long statPopulated;
@@ -116,8 +117,14 @@ public final class Stage2Pregen {
                     break;
                 }
                 String reason = Pregen.holdOffReason(cfg.maxTickMs);
-                if (reason == null && cfg.maxTotalChunks > 0 && totalPregenerated() >= cfg.maxTotalChunks) {
-                    reason = "total limit";
+                if (reason == null) {
+                    if (hotspot.home) {
+                        if (cfg.maxHomeChunks > 0 && homePregenerated() >= cfg.maxHomeChunks) {
+                            reason = "home limit";
+                        }
+                    } else if (cfg.maxTotalChunks > 0 && totalPregenerated() - homePregenerated() >= cfg.maxTotalChunks) {
+                        reason = "total limit";
+                    }
                 }
                 if (reason != null) {
                     lastYield = reason;
@@ -187,13 +194,24 @@ public final class Stage2Pregen {
         }
     }
 
+    /** The terrain radius of an ordinary hotspot. */
     static int terrainRadius() {
         ChunkStewardConfig.Stage2 cfg = ChunkStewardConfig.stage2;
-        return Math.max(cfg.radiusTerrain, cfg.radiusFull + 1);
+        return Stage2Rings.terrainRadius(false, cfg.radiusFull, cfg.radiusTerrain, cfg.homeRadius);
+    }
+
+    static int terrainRadius(HotspotData.Hotspot h) {
+        ChunkStewardConfig.Stage2 cfg = ChunkStewardConfig.stage2;
+        return Stage2Rings.terrainRadius(h.home, cfg.radiusFull, cfg.radiusTerrain, cfg.homeRadius);
+    }
+
+    static int fullRadius(HotspotData.Hotspot h) {
+        ChunkStewardConfig.Stage2 cfg = ChunkStewardConfig.stage2;
+        return Stage2Rings.fullRadius(h.home, cfg.radiusFull, cfg.homeRadius);
     }
 
     static boolean isDone(HotspotData.Hotspot h) {
-        return h.terrainRing >= terrainRadius() && h.popRing >= ChunkStewardConfig.stage2.radiusFull;
+        return Stage2Rings.done(h.terrainRing, h.popRing, terrainRadius(h), fullRadius(h));
     }
 
     private static long workKey(int dim, int id) {
@@ -257,17 +275,12 @@ public final class Stage2Pregen {
 
     /** Picks the next ring from the saved progress and queues its chunks. False when the hotspot is finished. */
     private static boolean startRing(HotspotData.Hotspot h, Work w) {
-        int rt = terrainRadius();
-        int rf = ChunkStewardConfig.stage2.radiusFull;
-        if (h.terrainRing < rt) {
-            w.phase = PHASE_TERRAIN;
-            w.ring = h.terrainRing + 1;
-        } else if (h.popRing < rf) {
-            w.phase = PHASE_POPULATE;
-            w.ring = h.popRing + 1;
-        } else {
+        int[] next = Stage2Rings.next(h.home, h.terrainRing, h.popRing, terrainRadius(h), fullRadius(h));
+        if (next == null) {
             return false;
         }
+        w.phase = next[0] == Stage2Rings.TERRAIN ? PHASE_TERRAIN : PHASE_POPULATE;
+        w.ring = next[1];
         w.queue = ring(h.x, h.z, w.ring);
         return true;
     }
@@ -302,6 +315,16 @@ public final class Stage2Pregen {
 
     private static boolean terrainOp(WorldServer world, ChunkProviderServer provider, int dim, HotspotData data,
                                      HotspotData.Hotspot h, int x, int z) {
+        String previousCause = GenCause.set("stage 2 pregen");
+        try {
+            return terrainOpTagged(world, provider, dim, data, h, x, z);
+        } finally {
+            GenCause.restore(previousCause);
+        }
+    }
+
+    private static boolean terrainOpTagged(WorldServer world, ChunkProviderServer provider, int dim, HotspotData data,
+                                           HotspotData.Hotspot h, int x, int z) {
         if (GeneratedCache.known(dim, x, z)) {
             return false;
         }
@@ -320,6 +343,9 @@ public final class Stage2Pregen {
             ChunkHolds.releaseNow(dim, x, z);
         }
         data.pregenTotal++;
+        if (h.home) {
+            data.homePregenTotal++;
+        }
         h.generated++;
         statGenerated++;
         return true;
@@ -381,6 +407,15 @@ public final class Stage2Pregen {
         return total;
     }
 
+    /** Of the total, chunks generated for hotspots marked home (a separate pool: not counted against the total limit). */
+    static long homePregenerated() {
+        long total = 0L;
+        for (WorldServer world : DimensionManager.getWorlds()) {
+            total += HotspotData.get(world).homePregenTotal;
+        }
+        return total;
+    }
+
     static int hotspotCount() {
         int n = 0;
         for (WorldServer world : DimensionManager.getWorlds()) {
@@ -390,14 +425,25 @@ public final class Stage2Pregen {
     }
 
     private static void checkTotals() {
+        int warnHome = ChunkStewardConfig.stage2.warnHomeChunks;
+        if (!warnedHome && warnHome > 0 && homePregenerated() >= warnHome) {
+            warnedHome = true;
+            warnOperators("Chunk Steward stage 2 has pregenerated " + homePregenerated() + " chunks for player homes (warning level "
+                    + warnHome + ", about " + (homePregenerated() * 94 / 10240) + " MB at 9.4 KB each). "
+                    + "Set stage2.maxHomeChunks to limit it, or lower stage2.homeRadius.");
+        }
         int warn = ChunkStewardConfig.stage2.warnTotalChunks;
-        if (warned || warn <= 0 || totalPregenerated() < warn) {
+        long others = totalPregenerated() - homePregenerated();
+        if (warned || warn <= 0 || others < warn) {
             return;
         }
         warned = true;
-        String message = "Chunk Steward stage 2 has pregenerated " + totalPregenerated() + " chunks (warning level "
-                + warn + ", about " + (totalPregenerated() * 94 / 10240) + " MB at 9.4 KB each). "
-                + "Set stage2.maxTotalChunks to limit it, or stage2.enabled = false to stop.";
+        warnOperators("Chunk Steward stage 2 has pregenerated " + others + " chunks (warning level "
+                + warn + ", about " + (others * 94 / 10240) + " MB at 9.4 KB each). "
+                + "Set stage2.maxTotalChunks to limit it, or stage2.enabled = false to stop.");
+    }
+
+    private static void warnOperators(String message) {
         ChunkSteward.LOGGER.warn(message);
         MinecraftServer server = FMLCommonHandler.instance().getMinecraftServerInstance();
         if (server != null) {

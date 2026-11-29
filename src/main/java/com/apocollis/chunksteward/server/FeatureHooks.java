@@ -104,6 +104,19 @@ public final class FeatureHooks {
     }
 
     /**
+     * A Fluidlogged API fluid write from a feature job: recorded for the server thread to replay. True means the
+     * caller must skip the live write; false when no job runs on this thread.
+     */
+    public static boolean fluidWrite(BlockPos pos, IBlockState state, Object fluid, boolean check, int flags) {
+        FeatureScope scope = FeatureScope.current();
+        if (scope == null) {
+            return false;
+        }
+        scope.fluidWrite(pos, state, fluid, check, flags);
+        return true;
+    }
+
+    /**
      * {@code World.immediateBlockTick} from a feature job: runs the block's {@code updateTick} without setting
      * {@code scheduledUpdatesAreImmediate}, which is shared with the server thread and would stay set if the tick
      * aborts. Nothing is lost: {@code scheduleUpdate} and {@code updateBlockTick}, the flag's only readers, abort a

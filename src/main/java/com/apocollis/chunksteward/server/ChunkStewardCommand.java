@@ -156,9 +156,13 @@ public class ChunkStewardCommand extends CommandBase {
                 + ", chunks waiting for players " + TickMonitor.waitingNow());
         ChunkStewardConfig.Stage2 s2 = ChunkStewardConfig.stage2;
         long total = Stage2Pregen.totalPregenerated();
-        send(sender, "stage 2: " + Stage2Pregen.hotspotCount() + " hotspots, " + total + " chunks pregenerated"
+        long homeTotal = Stage2Pregen.homePregenerated();
+        send(sender, "stage 2: " + Stage2Pregen.hotspotCount() + " hotspots, " + (total - homeTotal) + " chunks pregenerated"
                 + (s2.warnTotalChunks > 0 ? " (warn at " + s2.warnTotalChunks + ")" : "")
-                + (s2.maxTotalChunks > 0 ? " (limit " + s2.maxTotalChunks + ")" : ""));
+                + (s2.maxTotalChunks > 0 ? " (limit " + s2.maxTotalChunks + ")" : "")
+                + "; homes (radius " + s2.homeRadius + "): " + homeTotal + " chunks"
+                + (s2.warnHomeChunks > 0 ? " (warn at " + s2.warnHomeChunks + ")" : "")
+                + (s2.maxHomeChunks > 0 ? " (limit " + s2.maxHomeChunks + ")" : "") + (ApiHotspots.managed() ? ", managed by a mod" : ""));
         send(sender, "stage 2 now: " + (Stage2Pregen.activeId < 0 ? "idle" : "hotspot #" + Stage2Pregen.activeId
                 + " in dimension " + Stage2Pregen.activeDim + ", " + Stage2Pregen.activeWhat)
                 + "; last hold-off: " + Stage2Pregen.lastYield());
@@ -433,13 +437,13 @@ public class ChunkStewardCommand extends CommandBase {
             sorted.sort((a, b) -> Integer.compare(Math.max(Math.abs(a.x - px), Math.abs(a.z - pz)),
                     Math.max(Math.abs(b.x - px), Math.abs(b.z - pz))));
         }
-        String[] sources = {"bed", "dwell", "manual"};
+        String[] sources = {"bed", "dwell", "manual", "home"};
         for (HotspotData.Hotspot h : sorted) {
             int ago = minutesAgo(world, h.lastWorked);
             send(sender, "#" + h.id + " chunk (" + h.x + ", " + h.z + ") block (" + (h.x * 16 + 8) + ", "
-                    + (h.z * 16 + 8) + ") " + sources[Math.max(0, Math.min(2, h.source))] + ": "
-                    + (Stage2Pregen.isDone(h) ? "done" : "terrain ring " + h.terrainRing + "/" + Stage2Pregen.terrainRadius()
-                    + ", populate ring " + h.popRing + "/" + ChunkStewardConfig.stage2.radiusFull)
+                    + (h.z * 16 + 8) + ") " + sources[Math.max(0, Math.min(3, h.source))] + (h.home && h.source != HotspotData.SOURCE_API ? "+home" : "") + ": "
+                    + (Stage2Pregen.isDone(h) ? "done" : "terrain ring " + h.terrainRing + "/" + Stage2Pregen.terrainRadius(h)
+                    + ", populate ring " + h.popRing + "/" + Stage2Pregen.fullRadius(h))
                     + ", generated " + h.generated + ", populated " + h.populated
                     + (ago < 0 ? ", not worked on yet" : ", last worked " + ago + " min ago"));
         }

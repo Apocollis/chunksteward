@@ -162,7 +162,7 @@ public final class Hotspots {
 
     private static void checkBed(EntityPlayerMP player) {
         ChunkStewardConfig.Stage2 cfg = ChunkStewardConfig.stage2;
-        if (!cfg.enabled || !cfg.homeFromBed || !Dimensions.applies(player.dimension)) {
+        if (!cfg.enabled || !cfg.homeFromBed || ApiHotspots.managed() || !Dimensions.applies(player.dimension)) {
             return;
         }
         BlockPos bed = player.getBedLocation(player.dimension);

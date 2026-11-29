@@ -139,6 +139,18 @@ public final class ChunkThrottle {
             return false;
         }
         boolean finished = TerrainPipeline.ready(map.getWorldServer(), entry.getPos().x, entry.getPos().z);
+        if (urgent && !finished && waitsForWorker(map, entry)) {
+            PipelineStats.provide(PipelineStats.PROVIDE_URGENT_WAIT);
+            TickMonitor.countSkipped();
+            if (debug) {
+                Diagnostics.provide("deferred: urgent, waiting for a worker", map, entry, true);
+            }
+            return false;
+        }
+        if (!URGENT_SINCE.isEmpty()) {
+            URGENT_SINCE.remove(new PipelineKey(map.getWorldServer().provider.getDimension(), entry.getPos().x,
+                    entry.getPos().z));
+        }
         boolean starved = !urgent && !finished && starvationDue()
                 && TerrainPipeline.mayStarve(map.getWorldServer(), entry.getPos().x, entry.getPos().z);
         if (!urgent && !finished && !starved) {
@@ -165,7 +177,38 @@ public final class ChunkThrottle {
         if (debug) {
             Diagnostics.provide(finished ? "admitted: pipeline" : "admitted", map, entry, true);
         }
-        return timeProvide(entry);
+        String previousCause = GenCause.set(urgent ? (Warmup.isWarm(entry) ? "warm" : "urgent")
+                : (finished ? "finished" : "starved"));
+        try {
+            return timeProvide(entry);
+        } finally {
+            GenCause.restore(previousCause);
+        }
+    }
+
+    /** Server tick an urgent chunk was first seen without a finished worker result. */
+    private static final java.util.Map<PipelineKey, Integer> URGENT_SINCE = new java.util.HashMap<PipelineKey, Integer>();
+
+    /**
+     * True while an urgent chunk (emergency radius, not login warmup) may wait for a worker: for up to
+     * {@code pipeline.urgentWaitTicks} ticks, and only when workers run. After that the server thread generates it, as
+     * the emergency bypass always did.
+     */
+    private static boolean waitsForWorker(PlayerChunkMap map, PlayerChunkMapEntry entry) {
+        int limit = ChunkStewardConfig.pipeline.urgentWaitTicks;
+        if (limit <= 0 || Warmup.isWarm(entry) || !TerrainPipeline.canWait(map.getWorldServer())) {
+            return false;
+        }
+        PipelineKey key = new PipelineKey(map.getWorldServer().provider.getDimension(), entry.getPos().x, entry.getPos().z);
+        Integer since = URGENT_SINCE.get(key);
+        if (since == null) {
+            if (URGENT_SINCE.size() > 256) {
+                URGENT_SINCE.clear();
+            }
+            URGENT_SINCE.put(key, TickMonitor.tick);
+            return true;
+        }
+        return TickMonitor.tick - since < limit;
     }
 
     static boolean urgent(PlayerChunkMapEntry entry) {

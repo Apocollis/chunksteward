@@ -32,5 +32,9 @@ public final class SessionState {
         RandomTickGuard.onTickStart();
         Diagnostics.reset();
         TerrainPipeline.reset();
+        PopulateHoldQueue.reset();
+        LightQueue.reset();
+        TailFix.reset();
+        LightAudit.reset();
     }
 }

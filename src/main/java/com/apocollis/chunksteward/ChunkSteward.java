@@ -22,6 +22,14 @@ public class ChunkSteward {
     private boolean busRegistered;
 
     @Mod.EventHandler
+    public void init(net.minecraftforge.fml.common.event.FMLInitializationEvent event) {
+        if (event.getSide().isClient()) {
+            // Loaded only on a client: the class names client-only types.
+            com.apocollis.chunksteward.client.GrassTrace.register();
+        }
+    }
+
+    @Mod.EventHandler
     public void serverStarting(FMLServerStartingEvent event) {
         SessionState.reset("server starting");
         FeatureLogFilter.install();
@@ -42,5 +50,7 @@ public class ChunkSteward {
     @Mod.EventHandler
     public void serverStopped(FMLServerStoppedEvent event) {
         SessionState.reset("server stopped");
+        // Not part of SessionState.reset: the homes are reported when the overworld loads, before serverStarting resets.
+        com.apocollis.chunksteward.server.ApiHotspots.reset();
     }
 }

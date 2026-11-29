@@ -9,7 +9,6 @@ import net.minecraft.world.gen.ChunkProviderServer;
 import net.minecraft.world.gen.IChunkGenerator;
 import net.minecraftforge.fml.common.Loader;
 
-import java.lang.reflect.Method;
 import java.security.MessageDigest;
 import java.util.Collections;
 import java.util.Map;
@@ -20,12 +19,12 @@ import java.util.WeakHashMap;
  * (deepslate, bedrock), the caves and underground rivers, and a new sky light map. A terrain worker calls the generator
  * directly, so none of that ran there and the server thread did it all at install. With {@code pipeline.depthsPass} the
  * worker does it ({@link DepthsPass}, a copy of Depths' handler against its own noise objects) and the server skips
- * Depths' handler for a chunk the worker finished ({@code MixinDepthsProvide}).
+ * Depths' handler for a chunk the worker finished ({@link DepthsMixinPlugin}).
  *
  * <p>Nothing here names a Depths type, so this class loads in a pack without Depths. It switches on only when Depths
  * Update is loaded, its handler class is the build this was copied from (SHA-256) or listed in
- * {@code pipeline.extraDepthsClassHashes}, and the skip hook is on {@code ChunkProviderServer}. Otherwise the worker does
- * not run the pass and Depths runs on the server thread, as before.
+ * {@code pipeline.extraDepthsClassHashes}, and the skip hook is patched on {@code ChunkProviderServer}. Otherwise the
+ * worker does not run the pass and Depths runs on the server thread, as before.
  */
 public final class DepthsBridge {
     private static final String HANDLER_CLASS = "/sayys/depthsupdate/mixin/MixinChunkProviderServer.class";
@@ -94,14 +93,9 @@ public final class DepthsBridge {
         }
     }
 
-    /** The skip handler is merged into {@code ChunkProviderServer} only if the injection applied. */
+    /** True only when {@link DepthsMixinPlugin#postApply} actually patched Depths' redirect method. */
     private static boolean hookApplied() {
-        for (Method method : ChunkProviderServer.class.getDeclaredMethods()) {
-            if (method.getName().contains("chunksteward$depthsSkip")) {
-                return true;
-            }
-        }
-        return false;
+        return DepthsMixinPlugin.isPatched();
     }
 
     /** Worker thread, around {@code generateChunk}: what Depths' handler sets up before the generator runs. */
@@ -126,15 +120,24 @@ public final class DepthsBridge {
     }
 
     /**
-     * Server thread, head of Depths' handler: when a finished worker chunk is waiting, installs it through the generator
-     * (which hands it over) and returns it so the handler is skipped. Null when Depths must run as usual: no finished
-     * chunk, or the install fell back to the server thread (that chunk has had no Depths work).
+     * Server thread, head of Depths' handler: when a finished worker chunk is waiting, installs it directly through the
+     * pipeline without invoking {@code generator.generateChunk} and returns it so Depths' handler is skipped. Null when
+     * Depths must run once on the server thread (no finished chunk with a Depths pass, or install discarded it).
      */
-    public static Chunk tryInstall(IChunkGenerator generator, WorldServer world, int x, int z) {
-        if (!enabled() || !TerrainPipeline.readyWithDepthsPass(world, x, z)) {
+    public static Chunk tryInstall(IChunkGenerator generator, ChunkProviderServer provider, int x, int z) {
+        if (!enabled() || provider == null) {
             return null;
         }
-        Chunk chunk = generator.generateChunk(x, z);
-        return chunk != null && DONE.containsKey(chunk) ? chunk : null;
+        WorldServer world = provider.world;
+        if (!TerrainPipeline.readyWithDepthsPass(world, x, z)) {
+            TerrainPipeline.noteDepthsOnServer(world, x, z);
+            return null;
+        }
+        Chunk chunk = TerrainPipeline.takeDepthsChunk(generator, world, x, z);
+        if (chunk != null && DONE.remove(chunk) != null) {
+            TerrainPipeline.noteDepthsSkipped();
+            return chunk;
+        }
+        return null;
     }
 }

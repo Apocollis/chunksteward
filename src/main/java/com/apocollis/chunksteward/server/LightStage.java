@@ -1,122 +1,43 @@
 package com.apocollis.chunksteward.server;
 
-import com.apocollis.chunksteward.ChunkSteward;
-import com.apocollis.chunksteward.config.ChunkStewardConfig;
 import com.apocollis.chunksteward.mixin.AccessorChunk;
-import net.minecraft.block.state.IBlockState;
-import net.minecraft.util.math.BlockPos;
-import net.minecraft.world.WorldServer;
 import net.minecraft.world.chunk.Chunk;
 import net.minecraft.world.chunk.NibbleArray;
 import net.minecraft.world.chunk.storage.ExtendedBlockStorage;
-import net.minecraft.world.gen.IChunkGenerator;
 
 /**
- * Light as a stage of the feature job, like 1.21's light status. After the decorations and the mod generators, the worker
- * computes the sky and block light of the 2x2 write window from the blocks the job leaves ({@link LightAdapter}, on the
- * {@link com.apocollis.chunksteward.light.LightEngine}). At apply, once the block writes are replayed, the server thread
- * installs the nibble arrays and the final column heights, marks the chunks light populated, and tells mods that deferred
- * light work for these chunks (Arcana Quest Tweaks' relight queue) that it is obsolete. What is left for the server thread
- * is array copies.
- *
- * <p>If the stage aborts or fails, the job's other stages are still applied and the light is made the old way. Off by
- * default ({@code features.lightStage}).
+ * Installs worker-computed sky/block light nibble arrays and column/precipitation heights ({@link LightResult},
+ * computed by {@link LightAdapter} on {@link com.apocollis.chunksteward.light.LightEngine}) into loaded chunks.
  */
-final class LightStage implements FeatureStage {
-    private final WorldServer world;
-    private final int cx;
-    private final int cz;
-    private volatile LightResult result;
-
-    LightStage(WorldServer world, int cx, int cz) {
-        this.world = world;
-        this.cx = cx;
-        this.cz = cz;
-    }
-
-    @Override
-    public String name() {
-        return "light";
-    }
-
-    @Override
-    public boolean needsDecorationLock() {
-        return false;
-    }
-
-    @Override
-    public void run(IChunkGenerator workerGenerator) {
-        final FeatureScope scope = FeatureScope.current();
-        if (scope == null) {
-            throw new IllegalStateException("no feature scope");
-        }
-        long started = System.nanoTime();
-        result = LightAdapter.compute(world, new LightAdapter.Source() {
-            @Override
-            public IBlockState state(int x, int y, int z) {
-                return scope.getBlockState(x, y, z);
-            }
-
-            @Override
-            public Chunk chunk(int chunkX, int chunkZ) {
-                return scope.chunk(chunkX, chunkZ);
-            }
-        }, cx, cz, ChunkStewardConfig.features.lightBoundaryChecks, scope);
-        FeatureStats.generatorWork("light stage", System.nanoTime() - started);
-    }
-
-    /** The old way: the block writes were replayed with their light work recorded, and that runs as it always did. */
-    @Override
-    public void runInline() {
-        FeatureStats.count(FeatureStats.LIGHT_FALLBACK);
+final class LightStage {
+    private LightStage() {
     }
 
     /**
-     * Server thread: drops the worker's light because a chunk of the window changed (light-relevantly) after the job
-     * was submitted. The replay's own light checks and the mods' deferred relight then settle it the old way.
+     * Installs a post-populate light result (heights of all 1024 columns, light arrays, light populated) on one chunk of
+     * the window and returns the mask of sections whose light changed.
      */
-    void discardStale() {
-        if (result != null) {
-            result = null;
-            FeatureStats.count(FeatureStats.LIGHT_STALE);
-        }
-    }
-
-    /** Server thread, after the job's writes were replayed: installs what the worker computed. */
-    void install(FeatureJob job) {
-        LightResult light = result;
-        if (light == null) {
-            return;
-        }
-        int boundaryChecks = 0;
-        for (int dx = 0; dx < 2; dx++) {
-            for (int dz = 0; dz < 2; dz++) {
-                Chunk chunk = job.window[FeatureWindow.index(cx, cz, cx + dx, cz + dz)];
-                installChunk(chunk, light, dz * 2 + dx, dx == 0 && dz == 0);
-                PopulateScopes.lightInstalled(world, chunk);
-            }
-        }
-        for (long packed : light.boundary) {
-            world.checkLight(BlockPos.fromLong(packed));
-            boundaryChecks++;
-        }
-        FeatureStats.count(FeatureStats.LIGHT_INSTALLED);
-        FeatureStats.countMany(FeatureStats.LIGHT_BOUNDARY, boundaryChecks);
-        result = null;
-    }
-
-    private void installChunk(Chunk chunk, LightResult light, int index, boolean center) {
+    static int installFull(Chunk chunk, LightResult light, int index, boolean center) {
+        countInstall(chunk);
         installHeights(chunk, light, index);
-        installArrays(chunk, light, index);
-        // The centre chunk's own populate is what this light finishes; a neighbour only when its populate has started.
+        int mask = installArrays(chunk, light, index);
         if (center || chunk.isTerrainPopulated()) {
             chunk.setLightPopulated(true);
         }
         chunk.markDirty();
+        return mask;
+    }
+
+    /** A chunk's light came from a worker result; the first for a chunk that is not light populated yet. */
+    private static void countInstall(Chunk chunk) {
+        FeatureStats.count(FeatureStats.LIGHT_CHUNK_INSTALLS);
+        if (!chunk.isLightPopulated()) {
+            FeatureStats.count(FeatureStats.LIGHT_CHUNK_FIRST);
+        }
     }
 
     /** Heights of the columns the job wrote to, exactly as the worker's height map rule left them. */
-    private static void installHeights(Chunk chunk, LightResult light, int index) {
+    static void installHeights(Chunk chunk, LightResult light, int index) {
         int[] heightMap = chunk.getHeightMap();
         int[] precipitation = ((AccessorChunk) chunk).chunksteward$precipitationHeightMap();
         for (int c = 0; c < light.heightX.length; c++) {
@@ -170,13 +91,5 @@ final class LightStage implements FeatureStage {
             }
         }
         return changed;
-    }
-
-    static boolean wanted() {
-        return ChunkStewardConfig.features.lightStage;
-    }
-
-    static void logOnce() {
-        ChunkSteward.LOGGER.info("staged populate: light is computed on the terrain workers (features.lightStage)");
     }
 }

@@ -80,4 +80,26 @@ public final class PacingView {
     public static void registerPopulateScope(com.apocollis.chunksteward.api.PopulateScope scope) {
         PopulateScopes.register(scope);
     }
+
+    public static void setHomeHotspotsManaged(boolean managed) {
+        ApiHotspots.setManaged(managed);
+    }
+
+    public static void setHomeHotspots(int dimension, long[] chunkPositions) {
+        ApiHotspots.set(dimension, chunkPositions);
+    }
+
+    public static boolean providesPopulateRelight() {
+        return com.apocollis.chunksteward.config.ChunkStewardConfig.features.populateHold;
+    }
+
+    public static boolean lightPending(net.minecraft.world.World world, int chunkX, int chunkZ) {
+        if (world == null || world.isRemote) {
+            return false;
+        }
+        int dim = world.provider.getDimension();
+        return PopulateHold.pendingNear(world, chunkX, chunkZ)
+                || LightQueue.pendingNear(dim, chunkX, chunkZ)
+                || LightAudit.postPendingNear(dim, chunkX, chunkZ);
+    }
 }

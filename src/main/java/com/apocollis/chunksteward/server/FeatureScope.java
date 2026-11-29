@@ -46,6 +46,9 @@ final class FeatureScope {
     private volatile String abortReason;
     private volatile String culprit;
     private volatile String culpritGenerator;
+    private volatile String abortStack;
+    /** Read-only view of the per-world saved data the config lists; set by the lane when the job is accepted. */
+    volatile ScopeStorage perWorldStorage;
     long reads;
 
     FeatureScope(World world, int cx, int cz, Chunk[] window) {
@@ -86,6 +89,11 @@ final class FeatureScope {
         return culprit;
     }
 
+    /** The call stack of the first abort, kept only with {@code features.logAborts}; null otherwise. */
+    String abortStack() {
+        return abortStack;
+    }
+
     /** Class name of the mod generator that was running when the job aborted, or null. */
     String culpritGenerator() {
         return culpritGenerator;
@@ -98,6 +106,9 @@ final class FeatureScope {
             culprit = culpritGenerator != null ? culpritGenerator
                     : FeatureStats.culpritOf(new Throwable().getStackTrace());
             abortReason = reason;
+            if (ChunkStewardConfig.features.logAborts) {
+                abortStack = FeatureStats.formatStack(new Throwable().getStackTrace(), 18);
+            }
         }
         return new FeatureAbort(reason);
     }
@@ -168,6 +179,20 @@ final class FeatureScope {
         int next = ColumnHeights.afterWrite(heightOf(x, z), x, y, z, opacity, this::opacityAt);
         heights.put(column, next);
         return true;
+    }
+
+    /**
+     * A Fluidlogged API fluid write from the job: kept in the journal and replayed on the server thread, so the live
+     * chunk's fluid capability is never written from a worker. Same window rule as a block write.
+     */
+    void fluidWrite(BlockPos pos, IBlockState blockState, Object fluid, boolean check, int flags) {
+        if (world.isOutsideBuildHeight(pos)) {
+            return;
+        }
+        if (!FeatureWindow.inWrite(cx, cz, pos.getX() >> 4, pos.getZ() >> 4)) {
+            throw abort("write outside the window at " + pos.getX() + "," + pos.getY() + "," + pos.getZ());
+        }
+        journal.writeFluid(FeatureJournal.pack(pos.getX(), pos.getY(), pos.getZ()), blockState, fluid, check, flags);
     }
 
     /** A tile entity block the config lists: the journal replay on the server creates its tile entity. */

@@ -158,6 +158,7 @@ public final class TerrainPipeline {
             TABLE.clear();
             CHUNKS.clear();
             SPECULATIVE_READY.clear();
+            HINTS.clear();
             installEma = 0.0;
             installPrimed = false;
             GENERATORS.clear();
@@ -460,6 +461,10 @@ public final class TerrainPipeline {
         }
         int dimension = world.provider.getDimension();
         PipelineKey key = new PipelineKey(dimension, x, z);
+        String tag = GenCause.current();
+        if (tag == null) {
+            noteCaller(dimension, x, z);
+        }
         Chunk installed = install(world, generator, dimension, x, z, key);
         if (installed != null) {
             GenSource.record(dimension, x, z, GenSource.WORKER);
@@ -467,9 +472,12 @@ public final class TerrainPipeline {
         }
         GenSource.record(dimension, x, z, GenSource.SERVER);
         PipelineJob job = TABLE.jobAt(dimension, x, z);
-        PipelineStats.mainGenerated(dimension, x, z, job == null ? "no job queued"
+        String why = job == null ? "no job queued"
                 : (job.state.get() == PipelineJob.CLAIMED_WORKER ? "worker still running, stolen back"
-                : (job.state.get() == PipelineJob.QUEUED ? "not started by a worker" : "job state " + job.state.get())));
+                : (job.state.get() == PipelineJob.QUEUED ? "not started by a worker" : "job state " + job.state.get()));
+        PipelineStats.mainGenerated(dimension, x, z,
+                why + (demanded.contains(key) ? " (was ranked)" : " (not ranked)"),
+                GenCause.label(tag, tag == null ? new Throwable().getStackTrace() : null));
         if (job != null && job.state.get() == PipelineJob.CLAIMED_WORKER) {
             long deadline = System.nanoTime() + ChunkStewardConfig.pipeline.stealWaitMs * 1_000_000L;
             while (job.state.get() == PipelineJob.CLAIMED_WORKER && System.nanoTime() < deadline) {
@@ -490,6 +498,23 @@ public final class TerrainPipeline {
         return null;
     }
 
+    private static final CallerHints HINTS = new CallerHints();
+
+    /** An untagged caller (not the player throttle, preload or pregen) asked for this chunk: queue its neighbours. */
+    private static void noteCaller(int dimension, int x, int z) {
+        ChunkStewardConfig.Pipeline pipeline = ChunkStewardConfig.pipeline;
+        if (pipeline.speculative && pipeline.callerHintRadius > 0) {
+            HINTS.note(dimension, x, z, pipeline.callerHintRadius, System.nanoTime(),
+                    pipeline.callerHintSeconds * 1_000_000_000L);
+        }
+    }
+
+    private static boolean hintNotNeeded(int dimension, int x, int z) {
+        WorldServer world = DimensionManager.getWorld(dimension);
+        return world == null || GeneratedCache.known(dimension, x, z) || ready(world, x, z)
+                || StageGate.peek(world.getChunkProvider(), x, z) != null;
+    }
+
     static boolean serving(World world) {
         if (!run || killed || loliBlocked || GUARD.cap() <= 0 || world == null) {
             return false;
@@ -506,6 +531,18 @@ public final class TerrainPipeline {
         return !DISALLOWED.contains(generator.getClass().getName());
     }
 
+    /** Depths' handler is about to run on the server for a chunk a worker finished without its Depths pass. */
+    public static void noteDepthsOnServer(World world, int x, int z) {
+        if (world == null) {
+            return;
+        }
+        int dimension = world.provider.getDimension();
+        PipelineJob job = TABLE.readyAt(dimension, x, z);
+        if (job != null && !job.depthsDone && job.state.get() == PipelineJob.DONE && job.epoch == TABLE.epoch(dimension)) {
+            PipelineStats.depthsOnServer(dimension, x, z);
+        }
+    }
+
     /** True when a finished worker chunk waits for this chunk and the worker also ran Depths Update's pass on it. */
     public static boolean readyWithDepthsPass(World world, int x, int z) {
         if (world == null) {
@@ -514,6 +551,30 @@ public final class TerrainPipeline {
         PipelineJob job = TABLE.readyAt(world.provider.getDimension(), x, z);
         return job != null && job.depthsDone && job.state.get() == PipelineJob.DONE
                 && job.epoch == TABLE.epoch(job.dimension);
+    }
+
+    /**
+     * Installs a finished worker chunk directly for {@link com.apocollis.chunksteward.depths.DepthsBridge#tryInstall}
+     * without calling {@code generator.generateChunk} or claiming a fallback on the server thread.
+     */
+    public static Chunk takeDepthsChunk(IChunkGenerator generator, World world, int x, int z) {
+        if (PipelineMarker.worker() || PipelineMarker.verify() || generator == null || !serving(world)) {
+            return null;
+        }
+        int dimension = world.provider.getDimension();
+        PipelineKey key = new PipelineKey(dimension, x, z);
+        if (GenCause.current() == null) {
+            noteCaller(dimension, x, z);
+        }
+        Chunk installed = install(world, generator, dimension, x, z, key);
+        if (installed != null) {
+            GenSource.record(dimension, x, z, GenSource.WORKER);
+        }
+        return installed;
+    }
+
+    public static void noteDepthsSkipped() {
+        PipelineStats.depthsSkipped();
     }
 
     /** When a worker last finished a chunk. */
@@ -536,6 +597,11 @@ public final class TerrainPipeline {
             return false;
         }
         return now - lastDoneNanos > 5_000_000_000L;
+    }
+
+    /** True when workers run for this world and the CPU guard allows at least one: a queued chunk will be taken soon. */
+    static boolean canWait(World world) {
+        return run && GUARD.cap() > 0 && serving(world);
     }
 
     static boolean ready(World world, int x, int z) {
@@ -703,6 +769,9 @@ public final class TerrainPipeline {
         }
     }
 
+    /** Most urgent chunks ranked at once, over the normal window. */
+    private static final int MAX_URGENT_RANKED = 64;
+
     private static void rank() {
         if (!run || GUARD.cap() <= 0) {
             snapshot = NO_JOBS;
@@ -735,7 +804,15 @@ public final class TerrainPipeline {
         }
         demanded = wanted;
         int limit = Math.max(1, ChunkStewardConfig.pipeline.maxInFlight);
-        int players = Math.min(found.size(), limit);
+        // Every chunk inside the emergency radius is ranked, not only the first maxInFlight: at flight speed that radius
+        // holds more chunks than the window, and the rest were generated on the server thread with no job queued.
+        int urgent = 0;
+        for (Scored scored : found) {
+            if (scored.score < -5.0e17) {
+                urgent++;
+            }
+        }
+        int players = Math.min(found.size(), Math.max(limit, Math.min(urgent, MAX_URGENT_RANKED)));
         Set<PipelineKey> keep = new HashSet<PipelineKey>();
         List<PipelineJob> ranked = new ArrayList<PipelineJob>(limit);
         for (int i = 0; i < players; i++) {
@@ -746,7 +823,10 @@ public final class TerrainPipeline {
         if (ChunkStewardConfig.pipeline.speculative && players < limit) {
             List<int[]> extra = new ArrayList<int[]>();
             int room = limit - players;
-            IdlePreload.collectSpeculative(extra, room);
+            extra.addAll(HINTS.collect(room, System.nanoTime(), TerrainPipeline::hintNotNeeded));
+            if (extra.size() < room) {
+                IdlePreload.collectSpeculative(extra, room);
+            }
             if (extra.size() < room) {
                 Stage2Pregen.collectSpeculative(extra, room - extra.size());
             }
@@ -938,6 +1018,7 @@ public final class TerrainPipeline {
 
     private static final class Worker implements Runnable {
         private final int slot;
+        private int lightTurn;
 
         Worker(int slot) {
             this.slot = slot;
@@ -948,6 +1029,10 @@ public final class TerrainPipeline {
             while (run && (slot >= retire.length || !retire[slot])) {
                 PipelineJob[] jobs = snapshot;
                 int cap = GUARD.cap();
+                // A chunk held for its light pass waits for it: take one ahead of terrain work every other turn.
+                if (slot < cap && ((++lightTurn & 1) == 0 || jobs.length == 0) && runPostLight()) {
+                    continue;
+                }
                 if (slot >= cap || jobs.length == 0) {
                     if (slot < cap && runFeature()) {
                         continue;
@@ -990,6 +1075,18 @@ public final class TerrainPipeline {
                 PipelineStats.claimed(job);
                 generate(job);
             }
+        }
+
+        /** Runs one post-populate light job when one is waiting. */
+        private boolean runPostLight() {
+            LightAudit.Job audit = LightAudit.takePostForWorker();
+            if (audit == null) {
+                return false;
+            }
+            long started = System.nanoTime();
+            LightAudit.execute(audit);
+            PipelineStats.feature(slot, null, System.nanoTime() - started);
+            return true;
         }
 
         /** Runs one staged populate job when one is waiting. */

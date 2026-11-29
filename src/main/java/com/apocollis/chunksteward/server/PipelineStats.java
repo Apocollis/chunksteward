@@ -33,6 +33,8 @@ final class PipelineStats {
     static final int PROVIDE_HEADROOM = 4;
     static final int PROVIDE_SAVING = 5;
     static final int PROVIDE_LOADING = 6;
+    /** An urgent chunk with no finished worker result that waited a tick for one instead of generating on the server thread. */
+    static final int PROVIDE_URGENT_WAIT = 7;
     private static final AtomicLongArray PROVIDE = new AtomicLongArray(8);
     private static final AtomicLong BIOME_CHECKED = new AtomicLong();
     private static final AtomicLong BIOME_MISMATCH = new AtomicLong();
@@ -121,9 +123,48 @@ final class PipelineStats {
     }
 
     /** The server thread generated a chunk itself (not claimed by a worker, or stolen back). */
-    static void mainGenerated(int dimension, int x, int z, String why) {
+    static void mainGenerated(int dimension, int x, int z, String why, String cause) {
         MAIN_GENERATED.incrementAndGet();
-        PipelineTrace.event("server", dimension, x, z, why);
+        synchronized (CAUSES) {
+            Integer n = CAUSES.get(cause);
+            CAUSES.put(cause, n == null ? 1 : n + 1);
+        }
+        PipelineTrace.event("server", dimension, x, z, why + " | " + cause);
+    }
+
+    private static final java.util.Map<String, Integer> CAUSES = new java.util.HashMap<String, Integer>();
+    private static final AtomicLong DEPTHS_ON_SERVER = new AtomicLong();
+    private static final AtomicLong DEPTHS_SKIPPED = new AtomicLong();
+
+    /** A finished worker chunk reached Depths' handler without the worker's Depths pass: the server runs it (cave noise). */
+    static void depthsOnServer(int dimension, int x, int z) {
+        DEPTHS_ON_SERVER.incrementAndGet();
+        PipelineTrace.event("depths_server", dimension, x, z, "finished worker chunk without a Depths pass");
+    }
+
+    /** A finished worker chunk skipped Depths' server-thread handler via {@code DepthsBridge.tryInstall}. */
+    static void depthsSkipped() {
+        DEPTHS_SKIPPED.incrementAndGet();
+    }
+
+    /** The interval's server-thread generations by cause, largest first (top 5), and clears them. */
+    private static String causeSummary() {
+        java.util.List<java.util.Map.Entry<String, Integer>> rows;
+        synchronized (CAUSES) {
+            rows = new java.util.ArrayList<java.util.Map.Entry<String, Integer>>(CAUSES.entrySet());
+            CAUSES.clear();
+        }
+        java.util.Collections.sort(rows, new java.util.Comparator<java.util.Map.Entry<String, Integer>>() {
+            @Override
+            public int compare(java.util.Map.Entry<String, Integer> a, java.util.Map.Entry<String, Integer> b) {
+                return b.getValue() - a.getValue();
+            }
+        });
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < rows.size() && i < 5; i++) {
+            out.append(i == 0 ? " (" : ", ").append(rows.get(i).getKey()).append(' ').append(rows.get(i).getValue());
+        }
+        return out.length() == 0 ? "" : out.append(')').toString();
     }
 
     private static void max(AtomicLong cell, long value) {
@@ -184,13 +225,16 @@ final class PipelineStats {
                 .append(", discarded ").append(discarded - lastDiscarded).append(" (").append(table.discardSummary(lastDiscardReasons))
                 .append(PipelinePreparers.statusSuffix(lastPreparerDiscards)).append(")")
                 .append(", failed ").append(failed - lastFailed)
-                .append(", generated on server thread ").append(MAIN_GENERATED.getAndSet(0L));
+                .append(", generated on server thread ").append(MAIN_GENERATED.getAndSet(0L)).append(causeSummary())
+                .append(", Depths pass skipped ").append(DEPTHS_SKIPPED.getAndSet(0L))
+                .append(", on server for finished chunks ").append(DEPTHS_ON_SERVER.getAndSet(0L));
         lastInstalled = installed;
         lastStolen = stolen;
         lastDiscarded = discarded;
         lastFailed = failed;
         out.append("; player chunks: installed finished ").append(PROVIDE.getAndSet(PROVIDE_INSTALLED, 0L))
                 .append(", urgent ").append(PROVIDE.getAndSet(PROVIDE_URGENT, 0L))
+                .append(" (waited a tick ").append(PROVIDE.getAndSet(PROVIDE_URGENT_WAIT, 0L)).append(')')
                 .append(", starved ").append(PROVIDE.getAndSet(PROVIDE_STARVED, 0L))
                 .append("; deferred not finished ").append(PROVIDE.getAndSet(PROVIDE_NOT_FINISHED, 0L))
                 .append(", headroom ").append(PROVIDE.getAndSet(PROVIDE_HEADROOM, 0L))

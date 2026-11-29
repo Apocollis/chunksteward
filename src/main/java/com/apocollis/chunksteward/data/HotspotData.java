@@ -25,6 +25,8 @@ public class HotspotData extends WorldSavedData {
     public static final int SOURCE_BED = 0;
     public static final int SOURCE_DWELL = 1;
     public static final int SOURCE_MANUAL = 2;
+    /** Reported by another mod through the API (player homes). */
+    public static final int SOURCE_API = 3;
 
     private static final int MAX_CELLS = 4096;
 
@@ -34,6 +36,8 @@ public class HotspotData extends WorldSavedData {
         public int x;
         public int z;
         public int source;
+        /** A player home: worked out to {@code stage2.homeRadius}, inner rings first, and counted in the home pool. */
+        public boolean home;
         /** Last completed square ring of the terrain phase / populate phase, or -1. */
         public int terrainRing = -1;
         public int popRing = -1;
@@ -50,6 +54,8 @@ public class HotspotData extends WorldSavedData {
     public int nextId = 1;
     /** Chunks stage 2 has generated in this dimension, for the disk warning. */
     public long pregenTotal;
+    /** Of those, chunks generated for hotspots marked home. */
+    public long homePregenTotal;
 
     public HotspotData(String name) {
         super(name);
@@ -167,6 +173,7 @@ public class HotspotData extends WorldSavedData {
         dwell.clear();
         nextId = Math.max(1, tag.getInteger("nextId"));
         pregenTotal = tag.getLong("pregenTotal");
+        homePregenTotal = tag.getLong("homePregenTotal");
         NBTTagList list = tag.getTagList("hotspots", 10);
         for (int i = 0; i < list.tagCount(); i++) {
             NBTTagCompound t = list.getCompoundTagAt(i);
@@ -175,6 +182,7 @@ public class HotspotData extends WorldSavedData {
             h.x = t.getInteger("x");
             h.z = t.getInteger("z");
             h.source = t.getInteger("source");
+            h.home = t.getBoolean("home");
             h.terrainRing = t.hasKey("terrainRing") ? t.getInteger("terrainRing") : -1;
             h.popRing = t.hasKey("popRing") ? t.getInteger("popRing") : -1;
             h.generated = t.getInteger("generated");
@@ -194,6 +202,7 @@ public class HotspotData extends WorldSavedData {
     public NBTTagCompound writeToNBT(NBTTagCompound tag) {
         tag.setInteger("nextId", nextId);
         tag.setLong("pregenTotal", pregenTotal);
+        tag.setLong("homePregenTotal", homePregenTotal);
         NBTTagList list = new NBTTagList();
         for (Hotspot h : hotspots) {
             NBTTagCompound t = new NBTTagCompound();
@@ -201,6 +210,7 @@ public class HotspotData extends WorldSavedData {
             t.setInteger("x", h.x);
             t.setInteger("z", h.z);
             t.setInteger("source", h.source);
+            t.setBoolean("home", h.home);
             t.setInteger("terrainRing", h.terrainRing);
             t.setInteger("popRing", h.popRing);
             t.setInteger("generated", h.generated);

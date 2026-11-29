@@ -4,7 +4,7 @@
 
 | Method | Returns |
 | --- | --- |
-| `API_VERSION` | `3`; incremented when methods are added, never changes the meaning of an existing method |
+| `API_VERSION` | `6`; incremented when methods are added, never changes the meaning of an existing method |
 | `getAverageTickMs()` | average ms of whole-tick work over about the last 20 ticks (0 before the first measurement) |
 | `getNonChunkTickMs()` | the same, excluding chunk provision (what entities, mods and everything else cost) |
 | `getHeadroomMs()` | spare ms per tick on average: what is left of a 50 ms tick after the average, times `getLoadFactor()`, never below 0 |
@@ -82,6 +82,25 @@ Tweaks uses `isPipelineContext` around any stash of the live generator, and `reg
 | `registerPopulateScope(PopulateScope)` | server thread, once, at mod init | `begin(world, chunk)` and `end(world, chunk)` bracket the work Chunk Steward finishes after a populate call returned (staged populate, [staged-populate.md](staged-populate.md)): the recorded block writes, the rest of the populate, the mod world generators. The chunk is already marked terrain populated. A mod that recorded or deferred work inside the populate call opens its scope again for that part. A second call with the same instance does nothing. |
 
 A class that calls a version 4 method must be loaded only after `API_VERSION >= 4`.
+
+## Version 5 and 6 (populate light)
+
+| Method | Who calls it | What it means |
+| --- | --- | --- |
+| `PopulateScope.lightInstalled(world, chunk)` (5) | called by Chunk Steward, between `begin` and `end` | A worker computed and installed this chunk's light and heights: light work a mod recorded for the chunk is obsolete. |
+| `providesPopulateRelight()` (6) | server thread, once the server starts | True when `features.populateHold` is on (default `true`): Chunk Steward records, holds and replays populate light itself ([staged-light.md](staged-light.md)). A mod that did the same (Arcana Quest Tweaks' populate relight) stands down, or both would record. |
+| `isLightPending(world, chunkX, chunkZ)` (6) | server thread | The chunk, or one of its eight neighbours, still waits for populate light: Chunk Steward holds a record for it or a worker light pass for its tile is queued. Replaces a mod's own "pending near" test while `providesPopulateRelight()` is true. |
+
+A class that calls a version 6 method must be loaded only after `API_VERSION >= 6`.
+
+## Version 7 (home hotspots)
+
+| Method | Who calls it | What it means |
+| --- | --- | --- |
+| `setHomeHotspotsManaged(boolean)` | server thread, at server start before the first report | While true, Chunk Steward does not create stage 2 hotspots from beds (`stage2.homeFromBed`); the caller reports homes itself. Session-only. |
+| `setHomeHotspots(int dimension, long[] chunkPositions)` | server thread, whenever the homes change | The complete set of home chunks of the dimension, packed with `ChunkPos.asLong`. Chunk Steward adds a hotspot for each home not covered by a hotspot within `stage2.mergeRadiusChunks` (source `home`), marks a covering hotspot of any other source as a home, removes the mark from homes no longer reported and deletes API-created hotspots for them. Home hotspots are worked out to `stage2.homeRadius`, inner rings first, and counted in their own pool. Idempotent. A dimension that is not loaded yet is applied when it loads. Ignored when `stage2.acceptApiHotspots` is false. |
+
+A class that calls a version 7 method must be loaded only after `API_VERSION >= 7`.
 
 ## Related, no API needed
 

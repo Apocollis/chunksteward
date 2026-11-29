@@ -33,7 +33,7 @@ public class ChunkStewardConfig {
 
         @Config.Comment("Chunks waiting for their staged work. Past this a populate runs inline instead of waiting.")
         @Config.RangeInt(min = 1, max = 64)
-        public int maxQueued = 8;
+        public int maxQueued = 24;
 
         @Config.Comment("Milliseconds per tick the server thread spends applying finished staged work (at least one chunk per tick).")
         @Config.RangeInt(min = 1, max = 50)
@@ -72,14 +72,84 @@ public class ChunkStewardConfig {
                 "makes the whole job run inline. List only blocks whose generator does not touch their tile entity."})
         public String[] tileEntityBlocks = new String[] {"soot:sulfur_ore"};
 
-        @Config.Comment({"EXPERIMENTAL. Compute the light of a staged chunk's 2x2 window on the terrain worker and install it as arrays,",
-                "instead of the server thread flooding it block by block (the largest cost of a populate on the server thread).",
-                "Run /chunksteward light verify first: it compares the worker's light with vanilla's on loaded chunks."})
-        public boolean lightStage = false;
+        @Config.Comment({"After a staged populate whose light was not deferred to the separate pass (when separateLight is turned off),",
+                "a worker computes the light and the height maps of the 2x2 write window from the final blocks and the server",
+                "thread installs them, then drops the hold's pending record. Needs PopulateScope (API 5). Off by default."})
+        public boolean postPopulateLight = false;
+
+        @Config.Comment({"Light a staged chunk once, in a separate pass after its blocks are final. The job installs its",
+                "column heights when applied, and each 2x2 tile of chunks is queued for one worker light pass when the 3x3",
+                "chunks that write it are populated (or after lightWaitTicks). On by default."})
+        public boolean separateLight = true;
+
+        @Config.Comment({"Chunk Steward holds and replays populate light itself (API version 6, providesPopulateRelight): while a",
+                "server-thread populate runs, Chunk.relightBlock and World.checkLight are recorded, the chunk stays unsent, and",
+                "the record is replayed over later ticks or dropped when a worker light pass installs the light. On by default;",
+                "requires Arcana Quest Tweaks built for API 6 (whose own recorder stands down when this is true)."})
+        public boolean populateHold = true;
+
+        @Config.Comment("populateHold: a populated chunk within this many chunks of a player replays at populate return (-1 = never).")
+        @Config.RangeInt(min = -1, max = 8)
+        public int populateHoldImmediateChunks = 1;
+
+        @Config.Comment("populateHold: a queued chunk within this many chunks of a player drains first, with a larger slice.")
+        @Config.RangeInt(min = 0, max = 16)
+        public int populateHoldNearChunks = 4;
+
+        @Config.Comment("populateHold: a chunk still waiting for its light after this many ticks is replayed at once.")
+        @Config.RangeInt(min = 20, max = 72000)
+        public int populateHoldMaxAgeTicks = 600;
+
+        @Config.Comment({"populateHold with separateLight: ticks a queued chunk away from players waits for its worker light pass before the hold",
+                "replays it on the server (and it keeps waiting while its light tile is still queued, up to populateHoldMaxAgeTicks).",
+                "Populate-to-light averaged 7.7 s and peaked at 30 s in the 2026-11-24 run, so the default of 5 s was too short."})
+        @Config.RangeInt(min = 0, max = 72000)
+        public int populateHoldLightSettleTicks = 300;
+
+        @Config.Comment({"populateHold with separateLight: ticks a queued chunk within populateHoldNearChunks of a player waits for its worker",
+                "light pass before it is replayed on the server. The 2026-11-24 12:44 run replayed 200 to 280 near chunks per 30 s at once,",
+                "ahead of their worker passes, and those replays were most of the hold's cost. Unsent while it waits, so keep it short."})
+        @Config.RangeInt(min = 0, max = 1200)
+        public int populateHoldNearSettleTicks = 100;
+
+        @Config.Comment("Server ticks a tile waits for its neighbouring populates before its light pass runs anyway (separateLight).")
+        @Config.RangeInt(min = 1, max = 1200)
+        public int lightWaitTicks = 60;
+
+        @Config.Comment({"RTG-Plus: with separateLight or postPopulateLight, a staged chunk skips RTG's tail fixLightingAround because a worker",
+                "light pass lights it. If no light is installed for the chunk within this many ticks, the skipped fix runs after all (so RTG's",
+                "overhang repair is never lost to a dropped pass). 1 = run it almost at once (the old behaviour)."})
+        @Config.RangeInt(min = 1, max = 72000)
+        public int rtgTailFixFallbackTicks = 1200;
+
+        @Config.Comment("Times a light pass is tried in all when a chunk changes while a worker computes it (separateLight).")
+        @Config.RangeInt(min = 1, max = 10)
+        public int lightRetries = 3;
+
+        @Config.Comment({"Saved-data names in a world's per-world storage that a staged job may read (a read-only view of the live objects).",
+                "Serene Seasons asks for its 'seasons' data in canSnowAt and similar checks from many generators. Data not listed, and any",
+                "attempt to create or register data, still makes the job run on the server thread. List only data a generator never changes."})
+        public String[] perWorldStorageReadable = new String[] {"seasons"};
 
         @Config.Comment("Most cells just outside the window the server thread checks after installing worker light, per chunk.")
         @Config.RangeInt(min = 0, max = 65536)
         public int lightBoundaryChecks = 4096;
+
+        @Config.Comment({"Periodically run a low-impact LightAudit pass over settled 2x2 tiles around players when workers and the server are idle.",
+                "Each tile is fingerprinted by its 4x4 window's block-change counters so unchanged terrain is checked only once."})
+        public boolean lightAuditEnabled = true;
+
+        @Config.Comment("Server ticks between periodic background light audit scan attempts.")
+        @Config.RangeInt(min = 1, max = 1200)
+        public int lightAuditIntervalTicks = 20;
+
+        @Config.Comment("Square chunk radius around each player scanned by periodic background light audits.")
+        @Config.RangeInt(min = 1, max = 16)
+        public int lightAuditRadiusChunks = 6;
+
+        @Config.Comment("Maximum 2x2 tiles queued per periodic background light audit run (only when LightAudit has nothing queued).")
+        @Config.RangeInt(min = 1, max = 16)
+        public int lightAuditTilesPerRun = 2;
 
         @Config.Comment("Aborts or errors inside one generator class before it is demoted to the server thread for the session.")
         @Config.RangeInt(min = 1, max = 100)
@@ -229,9 +299,9 @@ public class ChunkStewardConfig {
         @Config.RangeInt(min = 1, max = 64)
         public int drainPerTick = 3;
 
-        @Config.Comment({"With staged populate on and fewer than 24 jobs waiting, up to this many queued populates are run per tick",
-                "without the tickBudgetMs check: the decorations run on a worker, and the server thread's part is capped by",
-                "features.promoteMs. Set it equal to drainPerTick to keep the old behaviour."})
+        @Config.Comment({"With staged populate on and the feature queue not full (fewer than features.maxQueued jobs waiting), up to",
+                "this many queued populates are run per tick without the tickBudgetMs check: the decorations run on a worker,",
+                "and the server thread's part is capped by features.promoteMs. Set it equal to drainPerTick to keep the old behaviour."})
         @Config.RangeInt(min = 1, max = 64)
         public int stagedDrainPerTick = 4;
 
@@ -431,6 +501,23 @@ public class ChunkStewardConfig {
         @Config.Comment("Hard limit on chunks pregenerated by stage 2 (all dimensions). 0 = no limit.")
         @Config.RangeInt(min = 0, max = 100000000)
         public int maxTotalChunks = 0;
+
+        @Config.Comment({"Accept home hotspots from another mod through ChunkStewardAPI.setHomeHotspots (Arcana Quest Tweaks' player homes).",
+                "While a mod manages homes, Chunk Steward no longer creates hotspots from beds. False ignores the API."})
+        public boolean acceptApiHotspots = true;
+
+        @Config.Comment({"Populated radius, in chunks, of a home hotspot (terrain is generated one ring further). Worked as a wavefront,",
+                "inner rings first. Other hotspots use radiusFull and radiusTerrain."})
+        @Config.RangeInt(min = 1, max = 64)
+        public int homeRadius = 30;
+
+        @Config.Comment("Log a warning once this many chunks have been pregenerated for homes. 0 = off. Homes are not counted in warnTotalChunks.")
+        @Config.RangeInt(min = 0, max = 100000000)
+        public int warnHomeChunks = 0;
+
+        @Config.Comment("Hard limit on chunks pregenerated for homes. 0 = no limit. Homes are not counted in maxTotalChunks.")
+        @Config.RangeInt(min = 0, max = 100000000)
+        public int maxHomeChunks = 0;
     }
 
     public static class Light {
@@ -479,6 +566,12 @@ public class ChunkStewardConfig {
                 "populate job. One line per event, capped at 400000 lines per session. Off by default."})
         public boolean pipelineTrace = false;
 
+        @Config.Comment({"Client only. Sample the grass blocks of every chunk the client loads about three seconds after it arrives, and log a line",
+                "for each chunk whose grass would render untinted (grey), with the client's block colour, its biome, the Roughly Enough IDs",
+                "biome store on the client and the integrated server, and where the terrain came from. Also /csgrass [radius] on demand.",
+                "A summary line follows every 30 seconds. Off by default."})
+        public boolean grassTrace = false;
+
         @Config.Comment({"TEMPORARY diagnostics, verbose: every second, why chunk provision calls were passed, bypassed,",
                 "admitted or deferred and what the populate gate did, plus a scan of the chunks around each player",
                 "(missing, loaded but unpopulated, and why). Every line starts with 'dbg': grep dbg latest.log."})
@@ -521,6 +614,13 @@ public class ChunkStewardConfig {
         @Config.Comment("Milliseconds the server thread waits on a worker that already claimed a job before generating it itself.")
         @Config.RangeInt(min = 0, max = 1000)
         public int stealWaitMs = 10;
+
+        @Config.Comment({"A chunk inside the emergency radius that no worker has finished is not generated on the server thread at once:",
+                "it waits up to this many server ticks for a worker (the ranking queues it first on the next tick, and a worker takes",
+                "about 20 ms where the server thread takes about 200 ms with Depths Update). Login warmup is not delayed. 0 generates",
+                "it at once, as before."})
+        @Config.RangeInt(min = 0, max = 20)
+        public int urgentWaitTicks = 3;
 
         @Config.Comment({"After a worker generates a chunk, compare what its biome provider answers at 64 points of the chunk with",
                 "what the server thread's provider answers when the chunk is installed. A chunk that differs is discarded and generated",
@@ -572,6 +672,16 @@ public class ChunkStewardConfig {
 
         @Config.Comment("Preload and stage 2 may queue terrain behind player chunks. They install a result only when it is finished.")
         public boolean speculative = true;
+
+        @Config.Comment({"When something other than the player throttle (a mod preparing a footprint, a command) makes the server",
+                "thread generate or install a chunk, queue this many chunks around it on the workers so its next requests find",
+                "finished chunks. 0 = off. Needs pipeline.speculative."})
+        @Config.RangeInt(min = 0, max = 8)
+        public int callerHintRadius = 3;
+
+        @Config.Comment("Seconds a caller hint stays queued before it is forgotten.")
+        @Config.RangeInt(min = 1, max = 600)
+        public int callerHintSeconds = 30;
 
         @Config.Comment("Seconds a ready result may sit unused before it is dropped.")
         @Config.RangeInt(min = 1, max = 3600)

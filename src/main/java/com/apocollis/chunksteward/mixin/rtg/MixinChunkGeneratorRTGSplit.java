@@ -139,6 +139,8 @@ public abstract class MixinChunkGeneratorRTGSplit implements RtgSplitAccess {
         }
 
         ForgeEventFactory.onChunkPopulate(false, self, this.world, this.rand, chunkX, chunkZ, hasVillage);
-        EventHandlerCommon.fixLightingAround(this.world, chunkPos);
+        if (!RtgFeatures.skipTailLightFix(this.world, chunkX, chunkZ)) {
+            EventHandlerCommon.fixLightingAround(this.world, chunkPos);
+        }
     }
 }

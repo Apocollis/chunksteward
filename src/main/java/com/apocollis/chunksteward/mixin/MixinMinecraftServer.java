@@ -1,6 +1,9 @@
 package com.apocollis.chunksteward.mixin;
 
 import com.apocollis.chunksteward.server.FeatureLane;
+import com.apocollis.chunksteward.server.LightAudit;
+import com.apocollis.chunksteward.server.LightQueue;
+import com.apocollis.chunksteward.server.PopulateHoldQueue;
 import com.apocollis.chunksteward.server.TickMonitor;
 import net.minecraft.server.MinecraftServer;
 import org.spongepowered.asm.mixin.Mixin;
@@ -25,10 +28,13 @@ public abstract class MixinMinecraftServer {
         TickMonitor.onTickEnd();
     }
 
-    /** Staged populate: finish every job before the worlds are saved and unloaded. */
+    /** Staged populate and light hold: finish every pending job and light replay before the worlds are saved and unloaded. */
     @Inject(method = "stopServer()V", at = @At("HEAD"))
     private void chunksteward$stop(CallbackInfo ci) {
         FeatureLane.drainAll();
+        PopulateHoldQueue.flushAll();
+        LightQueue.reset();
+        LightAudit.reset();
     }
 
     @Inject(method = "saveAllWorlds(Z)V", at = @At("HEAD"))
