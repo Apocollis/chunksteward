@@ -3,6 +3,7 @@ package com.apocollis.chunksteward.mixin.dims;
 import com.apocollis.chunksteward.server.ThreadSurfaceBlocks;
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import java.util.Random;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.world.World;
@@ -11,7 +12,6 @@ import net.minecraft.world.chunk.ChunkPrimer;
 import org.objectweb.asm.Opcodes;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Redirect;
 
 /**
  * Twilight Forest's highlands biome picks a column's top and filler block by writing them into the biome's own
@@ -38,15 +38,16 @@ public abstract class MixinTFBiomeHighlands {
         }
     }
 
-    @Redirect(method = "func_180622_a(Lnet/minecraft/world/World;Ljava/util/Random;Lnet/minecraft/world/chunk/ChunkPrimer;IID)V",
+    // WrapOperation, not Redirect: see MixinTFBiomeBase. The original write is skipped on purpose.
+    @WrapOperation(method = "func_180622_a(Lnet/minecraft/world/World;Ljava/util/Random;Lnet/minecraft/world/chunk/ChunkPrimer;IID)V",
             at = @At(value = "FIELD", target = TOP, opcode = Opcodes.PUTFIELD))
-    private void chunksteward$putTop(Biome self, IBlockState state) {
+    private void chunksteward$putTop(Biome self, IBlockState state, Operation<Void> original) {
         ThreadSurfaceBlocks.setTop(state);
     }
 
-    @Redirect(method = "func_180622_a(Lnet/minecraft/world/World;Ljava/util/Random;Lnet/minecraft/world/chunk/ChunkPrimer;IID)V",
+    @WrapOperation(method = "func_180622_a(Lnet/minecraft/world/World;Ljava/util/Random;Lnet/minecraft/world/chunk/ChunkPrimer;IID)V",
             at = @At(value = "FIELD", target = FILLER, opcode = Opcodes.PUTFIELD))
-    private void chunksteward$putFiller(Biome self, IBlockState state) {
+    private void chunksteward$putFiller(Biome self, IBlockState state, Operation<Void> original) {
         ThreadSurfaceBlocks.setFiller(state);
     }
 }

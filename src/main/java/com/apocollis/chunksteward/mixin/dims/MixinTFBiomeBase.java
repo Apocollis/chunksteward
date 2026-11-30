@@ -1,12 +1,13 @@
 package com.apocollis.chunksteward.mixin.dims;
 
 import com.apocollis.chunksteward.server.ThreadSurfaceBlocks;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.world.biome.Biome;
 import org.objectweb.asm.Opcodes;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Redirect;
 
 /**
  * Reads the top and filler block for {@code genTwilightBiomeTerrain} from {@link ThreadSurfaceBlocks} when this thread
@@ -21,13 +22,15 @@ public abstract class MixinTFBiomeBase {
     private static final String METHOD =
             "genTwilightBiomeTerrain(Lnet/minecraft/world/World;Ljava/util/Random;Lnet/minecraft/world/chunk/ChunkPrimer;IID)V";
 
-    @Redirect(method = METHOD, at = @At(value = "FIELD", target = TOP, opcode = Opcodes.GETFIELD))
-    private IBlockState chunksteward$getTop(Biome self) {
+    // WrapOperation, not Redirect: a field Redirect must name the exact class in the field reference (TFBiomeBase), which
+    // is not on the compile path; WrapOperation takes a supertype (Biome) for the instance.
+    @WrapOperation(method = METHOD, at = @At(value = "FIELD", target = TOP, opcode = Opcodes.GETFIELD))
+    private IBlockState chunksteward$getTop(Biome self, Operation<IBlockState> original) {
         return ThreadSurfaceBlocks.top(self.topBlock);
     }
 
-    @Redirect(method = METHOD, at = @At(value = "FIELD", target = FILLER, opcode = Opcodes.GETFIELD))
-    private IBlockState chunksteward$getFiller(Biome self) {
+    @WrapOperation(method = METHOD, at = @At(value = "FIELD", target = FILLER, opcode = Opcodes.GETFIELD))
+    private IBlockState chunksteward$getFiller(Biome self, Operation<IBlockState> original) {
         return ThreadSurfaceBlocks.filler(self.fillerBlock);
     }
 }
