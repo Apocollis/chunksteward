@@ -16,12 +16,29 @@ public final class SessionState {
     private SessionState() {
     }
 
+    /**
+     * Start-of-session and mid-session reset. The queues that hold work for chunks already loaded are kept: "server
+     * starting" fires after the spawn area was generated, and those chunks carry populate-light records and deferred
+     * populates that only these queues can finish. Clearing them left the records attached with no owner, so the chunks
+     * never got their light and were never sent. {@link #resetAll} clears them when the server stops.
+     */
     public static void reset(String reason) {
+        reset(reason, false);
+    }
+
+    /** Server stopped: everything, including the queues that belong to the chunks of the finished session. */
+    public static void resetAll(String reason) {
+        reset(reason, true);
+    }
+
+    private static void reset(String reason, boolean queues) {
         ChunkSteward.LOGGER.info("session state reset ({})", reason);
         TickMonitor.reset();
         ChunkThrottle.reset();
         StageGate.reset();
-        PopulateQueue.reset();
+        if (queues) {
+            PopulateQueue.reset();
+        }
         ChunkHolds.reset();
         IdlePreload.reset();
         Stage2Pregen.reset();
@@ -32,8 +49,10 @@ public final class SessionState {
         RandomTickGuard.onTickStart();
         Diagnostics.reset();
         TerrainPipeline.reset();
-        PopulateHoldQueue.reset();
-        LightQueue.reset();
+        if (queues) {
+            PopulateHoldQueue.reset();
+            LightQueue.reset();
+        }
         TailFix.reset();
         LightAudit.reset();
     }

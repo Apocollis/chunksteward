@@ -49,7 +49,7 @@ public class ChunkSteward {
 
     @Mod.EventHandler
     public void serverStopped(FMLServerStoppedEvent event) {
-        SessionState.reset("server stopped");
+        SessionState.resetAll("server stopped");
         // Not part of SessionState.reset: the homes are reported when the overworld loads, before serverStarting resets.
         com.apocollis.chunksteward.server.ApiHotspots.reset();
     }

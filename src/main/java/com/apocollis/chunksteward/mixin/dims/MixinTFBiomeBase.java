@@ -1,10 +1,8 @@
 package com.apocollis.chunksteward.mixin.dims;
 
 import com.apocollis.chunksteward.server.ThreadSurfaceBlocks;
-import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
-import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import net.minecraft.block.state.IBlockState;
-import net.minecraft.world.biome.Biome;
 import org.objectweb.asm.Opcodes;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -22,15 +20,15 @@ public abstract class MixinTFBiomeBase {
     private static final String METHOD =
             "genTwilightBiomeTerrain(Lnet/minecraft/world/World;Ljava/util/Random;Lnet/minecraft/world/chunk/ChunkPrimer;IID)V";
 
-    // WrapOperation, not Redirect: a field Redirect must name the exact class in the field reference (TFBiomeBase), which
-    // is not on the compile path; WrapOperation takes a supertype (Biome) for the instance.
-    @WrapOperation(method = METHOD, at = @At(value = "FIELD", target = TOP, opcode = Opcodes.GETFIELD))
-    private IBlockState chunksteward$getTop(Biome self, Operation<IBlockState> original) {
-        return ThreadSurfaceBlocks.top(self.topBlock);
+    // ModifyExpressionValue, not Redirect or WrapOperation: both need the handler's first parameter typed as the exact
+    // class in the field reference (TFBiomeBase), which is not on the compile path. This one only sees the value read.
+    @ModifyExpressionValue(method = METHOD, at = @At(value = "FIELD", target = TOP, opcode = Opcodes.GETFIELD))
+    private IBlockState chunksteward$getTop(IBlockState fromField) {
+        return ThreadSurfaceBlocks.top(fromField);
     }
 
-    @WrapOperation(method = METHOD, at = @At(value = "FIELD", target = FILLER, opcode = Opcodes.GETFIELD))
-    private IBlockState chunksteward$getFiller(Biome self, Operation<IBlockState> original) {
-        return ThreadSurfaceBlocks.filler(self.fillerBlock);
+    @ModifyExpressionValue(method = METHOD, at = @At(value = "FIELD", target = FILLER, opcode = Opcodes.GETFIELD))
+    private IBlockState chunksteward$getFiller(IBlockState fromField) {
+        return ThreadSurfaceBlocks.filler(fromField);
     }
 }

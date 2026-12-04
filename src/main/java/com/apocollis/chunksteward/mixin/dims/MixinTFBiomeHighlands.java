@@ -12,6 +12,7 @@ import net.minecraft.world.chunk.ChunkPrimer;
 import org.objectweb.asm.Opcodes;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Coerce;
 
 /**
  * Twilight Forest's highlands biome picks a column's top and filler block by writing them into the biome's own
@@ -38,16 +39,17 @@ public abstract class MixinTFBiomeHighlands {
         }
     }
 
-    // WrapOperation, not Redirect: see MixinTFBiomeBase. The original write is skipped on purpose.
+    // WrapOperation with @Coerce on the instance: the handler cannot name TFBiomeHighlands (not on the compile path), so
+    // the supertype is coerced. The original write is skipped on purpose.
     @WrapOperation(method = "func_180622_a(Lnet/minecraft/world/World;Ljava/util/Random;Lnet/minecraft/world/chunk/ChunkPrimer;IID)V",
             at = @At(value = "FIELD", target = TOP, opcode = Opcodes.PUTFIELD))
-    private void chunksteward$putTop(Biome self, IBlockState state, Operation<Void> original) {
+    private void chunksteward$putTop(@Coerce Biome self, IBlockState state, Operation<Void> original) {
         ThreadSurfaceBlocks.setTop(state);
     }
 
     @WrapOperation(method = "func_180622_a(Lnet/minecraft/world/World;Ljava/util/Random;Lnet/minecraft/world/chunk/ChunkPrimer;IID)V",
             at = @At(value = "FIELD", target = FILLER, opcode = Opcodes.PUTFIELD))
-    private void chunksteward$putFiller(Biome self, IBlockState state, Operation<Void> original) {
+    private void chunksteward$putFiller(@Coerce Biome self, IBlockState state, Operation<Void> original) {
         ThreadSurfaceBlocks.setFiller(state);
     }
 }

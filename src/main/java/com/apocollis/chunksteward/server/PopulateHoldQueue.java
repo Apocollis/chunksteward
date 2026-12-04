@@ -76,6 +76,21 @@ public final class PopulateHoldQueue {
         }
     }
 
+    /**
+     * True when the record is waiting in its world's queue. A record that was queued but is no longer here has no
+     * owner: nothing will replay it, so the chunk's light check must not stay cancelled for it.
+     */
+    static boolean owns(PopulateHold.Record record) {
+        Chunk chunk = record.chunk;
+        Map<Long, PopulateHold.Record> queue = QUEUES.get(chunk.getWorld());
+        if (queue == null) {
+            return false;
+        }
+        synchronized (queue) {
+            return queue.get(ChunkPos.asLong(chunk.x, chunk.z)) == record;
+        }
+    }
+
     /** The record became obsolete (a worker installed the light): it no longer waits for a replay. */
     static void forget(PopulateHold.Record record) {
         Chunk chunk = record.chunk;

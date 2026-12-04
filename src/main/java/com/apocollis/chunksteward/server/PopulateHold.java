@@ -101,7 +101,9 @@ public final class PopulateHold {
     static final int HEIGHT_PHASE_APPLY = 15;
     static final int HEIGHT_PHASE_INLINE = 16;
     static final int HEIGHT_PHASE_FINISH = 17;
-    private static final int STAT_COUNT = 18;
+    /** Records whose queue no longer held them, replayed when the chunk's light check found them. */
+    static final int ORPHAN_REPLAYED = 18;
+    private static final int STAT_COUNT = 19;
 
     /** Server thread only: what the apply is doing now (0 other, 1 replay, 2 inline stage, 3 finish), for the counters. */
     static int phase;
@@ -125,7 +127,7 @@ public final class PopulateHold {
                 + n[REPLAY_NANOS] / 1_000_000L + " ms, columns cleared at apply " + n[COLUMNS_CLEARED] + ", height-read replays "
                 + n[HEIGHT_REPLAYS] + " (" + n[HEIGHT_REPLAY_NANOS] / 1_000_000L + " ms; recorded in other " + n[HEIGHT_PHASE_OTHER]
                 + ", apply " + n[HEIGHT_PHASE_APPLY] + ", inline stage " + n[HEIGHT_PHASE_INLINE] + ", finish "
-                + n[HEIGHT_PHASE_FINISH] + "), queued " + PopulateHoldQueue.pending();
+                + n[HEIGHT_PHASE_FINISH] + "), queued " + PopulateHoldQueue.pending() + ", orphans replayed " + n[ORPHAN_REPLAYED];
     }
 
     private PopulateHold() {
@@ -300,6 +302,12 @@ public final class PopulateHold {
     public static boolean onCheckLight(Chunk chunk) {
         Pending pending = (Pending) chunk;
         Record held = pending.chunksteward$pending();
+        if (orphaned(held)) {
+            // Queued once, but the queue no longer has it (reset, lost map): replay now so the chunk gets its light.
+            count(ORPHAN_REPLAYED);
+            replay(held);
+            return false;
+        }
         if (held != null) {
             // A neighbour's populate touched this chunk first, so it already owes a record. Its own populate's opening
             // check still has to mark it terrain populated and owe the real check, or the replay never sets the flags:
@@ -421,6 +429,11 @@ public final class PopulateHold {
     }
 
     // --- queries ----------------------------------------------------------------------------------------------
+
+    /** A record that was handed to the queue ({@code queued}) which the queue no longer holds. Server thread only. */
+    static boolean orphaned(Record record) {
+        return record != null && record.queued && !PopulateHoldQueue.owns(record);
+    }
 
     /** True when this chunk holds a record that has not been replayed. */
     public static boolean isPending(Chunk chunk) {
