@@ -102,6 +102,17 @@ A class that calls a version 6 method must be loaded only after `API_VERSION >= 
 
 A class that calls a version 7 method must be loaded only after `API_VERSION >= 7`.
 
+## Version 8 (terrain requests)
+
+| Method | Who calls it | What it means |
+| --- | --- | --- |
+| `int requestTerrain(int dimension, long[] chunkPositions)` | server thread, once before the mod starts loading a known footprint | The workers generate these chunks of the dimension, first one first (positions packed with `ChunkPos.asLong`). Returns a request id above 0, or 0 when nothing was accepted (pipeline off or the dimension not served, `pipeline.acceptApiTerrain` false, or every chunk is loaded or on disk). 0 means "generate as before", not an error. |
+| `void releaseTerrain(int requestId)` | server thread, when the mod is done or abandons the footprint | Ends the request. Idempotent; an unknown id is ignored. A request also ends when all its chunks are loaded, and expires after `pipeline.apiRequestSeconds` (180). |
+
+A request does not load anything and never changes what a load returns: the mod keeps loading chunks the way it does, and a `getChunk` whose terrain a worker has finished installs that result instead of generating. Requested chunks rank after player chunks and ahead of speculative work, in their own window (`pipeline.apiWindow`, 12), and at most `pipeline.apiMaxReady` (32) of their results wait for the server thread, so a 578-chunk request cannot starve player chunks or pin the ready map. Populate and light are not affected: a mod that populates its own chunks still does so on the server thread. The pipeline status line shows `api terrain: requests, chunks asked, installed, expired unused, live` while requests exist.
+
+A class that calls a version 8 method must be loaded only after `API_VERSION >= 8`.
+
 ## Related, no API needed
 
 Mods that load chunks across ticks, force them with a Forge chunk ticket and then call `chunk.populate` themselves (Roguelike Dungeons) are covered by `populate.ticketExemptMods` in the config (see [populate.md](populate.md)).

@@ -77,6 +77,6 @@ Entity updates, the vanilla mob spawner loop (see the Tweaks spawning work), flu
 - The user tests in their full pack and sends `latest.log`, Spark profiles (I parse `.sparkprofile` protobuf with a small script) and screenshots. A startup crash costs them a launch; three came from unflown mixin hooks.
 - Mixin rules: a plain class or interface must not live in `com.apocollis.chunksteward.mixin` (put it in `server`); `@Accessor`/`@Shadow` names must be the MCP names, and the refmap must map them. `verifyReleaseJar` in `build.gradle` fails the build for both.
 - Forge keeps saved config values when a default changes. Rename a key when its new default must take effect (done for the stage 2 settings).
-- When the API changes, refresh `libs/ChunkSteward-1.1.jar` in the Tweaks repo (`/home/user/arcanaquesttweaks`) before building it, and rebuild Tweaks.
+- When the API changes, refresh `libs/ChunkSteward-2.0.jar` in the Tweaks repo (`/home/user/arcanaquesttweaks`) before building it, and rebuild Tweaks.
 - Do not read `getLoadedChunk` for lookups that must not keep chunks loaded: it clears `unloadQueued`. Use `StageGate.peek`.
 - The feature verify command was considered and dropped. Equivalence of staged and inline populate is checked only by flying, the discard and abort counters, and the trace.

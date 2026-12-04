@@ -17,7 +17,7 @@ import org.apache.logging.log4j.Logger;
         acceptableRemoteVersions = "*")
 public class ChunkSteward {
     public static final String MODID = "chunksteward";
-    public static final String VERSION = "1.1";
+    public static final String VERSION = "2.0";
     public static final Logger LOGGER = LogManager.getLogger(MODID);
     private boolean busRegistered;
 

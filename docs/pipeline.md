@@ -73,6 +73,15 @@ Each worker has its own generator and biome provider copy. State those copies st
 | `speculative` | true | Preload and stage 2 terrain queue behind player chunks and install a finished result. Off keeps those calls on the server thread. |
 | `callerHintRadius` | 3 | A caller other than the player throttle (a mod preparing a footprint, a command) made the server thread generate or install a chunk: queue this many chunks around it as speculative worker jobs. 0 = off. |
 | `callerHintSeconds` | 30 | How long such a hint stays queued. |
+| `acceptApiTerrain` | true | Accept `ChunkStewardAPI.requestTerrain` (API version 8, see `api.md`). |
+| `apiRequestSeconds` | 180 | A terrain request that is not released expires after this. |
+| `apiMaxChunks` | 1024 | Chunks accepted per request (the first ones, in order); all live requests may hold four times this. |
+| `apiWindow` | 12 | Terrain-request chunks queued at once, in addition to player chunks and ahead of speculative work. |
+| `apiMaxReady` | 32 | Finished terrain-request results waiting to install; no more are queued past this. |
+| `spawnPrep` | true | Start the workers before "Preparing spawn area" and queue the start region's terrain ahead of the loop. |
+| `spawnPrepWindow` | 16 | Prep chunks queued ahead of the loop. |
+| `spawnPrepFeatures` | true | Staged populate and the worker light pass also run during the prep; the prep applies their results itself and waits for them at the end. |
+| `spawnPrepSettleSeconds` | 30 | Most time the end of the prep waits for those jobs; the rest finishes on normal ticks. |
 | `readyTtlSeconds` | 120 | Reserved for a later phase. |
 | `cpuGuard` | `thread` | `thread`, `system`, or `off`. Samples only while a generator class is listed. |
 | `cpuGuardRatio` | 0.85 | `thread`: server-thread CPU time over tick wall time, below this. |
@@ -81,6 +90,10 @@ Each worker has its own generator and biome provider copy. State those copies st
 | `cpuGuardResumeSeconds` | 10 | Minimum time between worker-cap steps. |
 
 The thread ratio (CPU time over that tick's wall time) is smoothed per tick, alpha 0.02, about 100 ticks, and judged once a second of tick time. Save-pause ticks are not samples. While the smoothed signal stays hot the cap steps down by one, to 0. At 0, if it is still hot 10 s later, the cap is restored and the guard is ignored for 5 minutes. A clear signal raises the cap by one step. Cap 0 does not defer loading.
+
+## Spawn prep
+
+Vanilla generates the 25 x 25 start region in `MinecraftServer.initialWorldChunkLoad` before the first tick, and the workers used to start only at the first tick. `SpawnPrep` hooks that method. The workers and their generator copies start first; each chunk the loop generates queues the next `spawnPrepWindow` chunks of the known order (x outer, z inner, dimension 0), so the loop installs finished terrain. With `spawnPrepFeatures` it also marks the server thread, keeps a private tick counter, and between populates runs what a tick end does for staged work (`FeatureLane`, `LightQueue`, `LightAudit`, `TailFix`, the populate queue, the populate hold). At the end it waits (up to `spawnPrepSettleSeconds`) for staged jobs and light passes, finishes what is left inline and replays the held light. The log has `spawn prep: N chunks asked, K installed from the workers, loop T s, settle S s`. `SessionState.reset("server starting")` runs after the prep and keeps the workers, generator copies and job table (`TerrainPipeline.resetForNewSession`); `server stopped` does the full reset.
 
 ## Command
 

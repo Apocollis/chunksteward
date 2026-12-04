@@ -389,6 +389,11 @@ public final class LightAudit {
         }
     }
 
+    /** Audit and post-populate light jobs queued, running on a worker, or finished and not yet applied. */
+    static int inFlight() {
+        return QUEUED.get();
+    }
+
     /** Worker thread: the next audit, or null. */
     static Job takeForWorker() {
         synchronized (LOCK) {

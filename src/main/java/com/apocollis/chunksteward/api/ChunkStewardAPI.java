@@ -19,7 +19,7 @@ import com.apocollis.chunksteward.server.PacingView;
  */
 public final class ChunkStewardAPI {
     /** Incremented when methods are added. Never changes the meaning of an existing method. */
-    public static final int API_VERSION = 7;
+    public static final int API_VERSION = 8;
 
     private ChunkStewardAPI() {
     }
@@ -167,6 +167,28 @@ public final class ChunkStewardAPI {
      */
     public static void setHomeHotspots(int dimension, long[] chunkPositions) {
         PacingView.setHomeHotspots(dimension, chunkPositions);
+    }
+
+    /**
+     * Asks the terrain workers to generate these chunks of one dimension ahead of the caller, in the given order (first
+     * needed first). For a mod that loads a known footprint one chunk at a time on the server thread: the later
+     * {@code getChunk} calls find a finished chunk and install it instead of generating. Positions are packed with
+     * {@code ChunkPos.asLong}. Chunks that are already loaded or on disk are skipped and leave the request as soon as they
+     * are loaded. The request does not load anything and never changes what a load returns. It ends when released, when
+     * all its chunks are loaded, or after {@code pipeline.apiRequestSeconds} (default 180).
+     *
+     * <p>Returns a request id above 0, or 0 when nothing was accepted: the pipeline is off or does not serve the
+     * dimension, {@code pipeline.acceptApiTerrain} is false, or every chunk is loaded or on disk. Zero means "generate as
+     * before"; it is not an error. Call on the server thread, and only after checking {@link #API_VERSION} is at least 8.
+     * (Version 8.)
+     */
+    public static int requestTerrain(int dimension, long[] chunkPositions) {
+        return PacingView.requestTerrain(dimension, chunkPositions);
+    }
+
+    /** Ends a request made by {@link #requestTerrain}. Idempotent; an unknown id is ignored. (Version 8.) */
+    public static void releaseTerrain(int requestId) {
+        PacingView.releaseTerrain(requestId);
     }
 
     public static boolean providesPopulateRelight() {

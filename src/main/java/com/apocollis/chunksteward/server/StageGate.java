@@ -236,7 +236,16 @@ public final class StageGate {
     }
 
     /** The current tick has room for a populate, or the starvation guard says one is overdue. */
+    /** A populate (or an RTG window) is running on this thread: not a moment to apply staged work or advance a tick. */
+    static boolean inPopulate() {
+        return populateDepth > 0 || rtgDepth > 0;
+    }
+
     private static boolean withinPopulateBudget(ChunkStewardConfig.Populate cfg) {
+        if (SpawnPrep.active()) {
+            // No tick budget before the first tick: staged populate (RTG windows) is what takes the work off the thread.
+            return true;
+        }
         if (TickMonitor.currentTickMs() < cfg.tickBudgetMs) {
             return true;
         }

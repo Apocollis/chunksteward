@@ -137,6 +137,11 @@ public final class PopulateHold {
         return ChunkStewardConfig.features.populateHold;
     }
 
+    /** A populate on this thread has records open: not a moment to replay or apply anything. */
+    static boolean scopeOpen() {
+        return SCOPE.get() != null;
+    }
+
     private static boolean serverThread(World world) {
         return world instanceof WorldServer && ((WorldServer) world).isCallingFromMinecraftThread();
     }

@@ -263,6 +263,24 @@ public final class TickMonitor {
         return (System.nanoTime() - tickStartNanos) / 1.0e6;
     }
 
+    /** Spawn prep runs before the first tick: it borrows the server thread and a private tick counter (see {@link SpawnPrep}). */
+    static void beginPrep() {
+        serverThread = Thread.currentThread();
+        tick = 0;
+        tickStartNanos = System.nanoTime();
+        chunkNanos = 0L;
+    }
+
+    static void prepTick(int prepTick) {
+        tick = prepTick;
+        tickStartNanos = System.nanoTime();
+        chunkNanos = 0L;
+    }
+
+    static void endPrep() {
+        tick = 0;
+    }
+
     static void countGenerated() {
         statGenerated++;
     }

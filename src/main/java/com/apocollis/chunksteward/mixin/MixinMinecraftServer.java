@@ -4,6 +4,7 @@ import com.apocollis.chunksteward.server.FeatureLane;
 import com.apocollis.chunksteward.server.LightAudit;
 import com.apocollis.chunksteward.server.LightQueue;
 import com.apocollis.chunksteward.server.PopulateHoldQueue;
+import com.apocollis.chunksteward.server.SpawnPrep;
 import com.apocollis.chunksteward.server.TickMonitor;
 import net.minecraft.server.MinecraftServer;
 import org.spongepowered.asm.mixin.Mixin;
@@ -35,6 +36,17 @@ public abstract class MixinMinecraftServer {
         PopulateHoldQueue.flushAll();
         LightQueue.reset();
         LightAudit.reset();
+    }
+
+    /** Spawn prep on the workers: see {@link SpawnPrep}. */
+    @Inject(method = "initialWorldChunkLoad()V", at = @At("HEAD"))
+    private void chunksteward$prepStart(CallbackInfo ci) {
+        SpawnPrep.begin((MinecraftServer) (Object) this);
+    }
+
+    @Inject(method = "initialWorldChunkLoad()V", at = @At("RETURN"))
+    private void chunksteward$prepEnd(CallbackInfo ci) {
+        SpawnPrep.end((MinecraftServer) (Object) this);
     }
 
     @Inject(method = "saveAllWorlds(Z)V", at = @At("HEAD"))

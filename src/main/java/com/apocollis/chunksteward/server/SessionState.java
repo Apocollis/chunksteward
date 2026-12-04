@@ -48,7 +48,11 @@ public final class SessionState {
         GeneratedCache.reset();
         RandomTickGuard.onTickStart();
         Diagnostics.reset();
-        TerrainPipeline.reset();
+        if (queues) {
+            TerrainPipeline.reset();
+        } else {
+            TerrainPipeline.resetForNewSession();
+        }
         if (queues) {
             PopulateHoldQueue.reset();
             LightQueue.reset();

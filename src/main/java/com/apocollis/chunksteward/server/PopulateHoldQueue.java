@@ -128,7 +128,7 @@ public final class PopulateHoldQueue {
     }
 
     /** Server thread, once per tick per world (called from the world tick event). */
-    private static void tick(World world) {
+    static void tick(World world) {
         Map<Long, PopulateHold.Record> queue = QUEUES.get(world);
         if (queue == null) {
             return;

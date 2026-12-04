@@ -683,6 +683,43 @@ public class ChunkStewardConfig {
         @Config.RangeInt(min = 1, max = 600)
         public int callerHintSeconds = 30;
 
+        @Config.Comment({"Start the workers before \"Preparing spawn area\" and queue the start region's terrain ahead of the loop, so a",
+                "new world's first 625 chunks are not all generated on the server thread. False = workers start at the first tick."})
+        public boolean spawnPrep = true;
+
+        @Config.Comment("Spawn prep: how many chunks ahead of the prep loop are queued on the workers.")
+        @Config.RangeInt(min = 2, max = 64)
+        public int spawnPrepWindow = 16;
+
+        @Config.Comment({"Spawn prep: also let staged populate and the worker light pass run during the prep (the prep applies their",
+                "results itself, as a tick would) and wait for them at the end. False = terrain only; populate and light stay inline."})
+        public boolean spawnPrepFeatures = true;
+
+        @Config.Comment("Spawn prep: most seconds to wait at the end of the prep for staged populate and light jobs to finish. What is left finishes on normal ticks.")
+        @Config.RangeInt(min = 1, max = 300)
+        public int spawnPrepSettleSeconds = 30;
+
+        @Config.Comment({"Accept ChunkStewardAPI.requestTerrain (version 8): a mod that loads a known set of chunks one at a time, such as",
+                "Roguelike Dungeons preparing a footprint, hands over the whole ordered list and the workers generate it ahead.",
+                "False ignores the call."})
+        public boolean acceptApiTerrain = true;
+
+        @Config.Comment("Seconds a terrain request lives without being released before it expires.")
+        @Config.RangeInt(min = 10, max = 3600)
+        public int apiRequestSeconds = 180;
+
+        @Config.Comment("Most chunks of one terrain request that are accepted (the first ones, in order). All live requests together may hold four times this.")
+        @Config.RangeInt(min = 1, max = 4096)
+        public int apiMaxChunks = 1024;
+
+        @Config.Comment("Terrain request chunks queued on the workers at once, in addition to the player chunks and ahead of speculative work.")
+        @Config.RangeInt(min = 1, max = 64)
+        public int apiWindow = 12;
+
+        @Config.Comment("Finished terrain-request results waiting for the server thread; past this no more are queued, so a request cannot pin the ready map.")
+        @Config.RangeInt(min = 1, max = 512)
+        public int apiMaxReady = 32;
+
         @Config.Comment("Seconds a ready result may sit unused before it is dropped.")
         @Config.RangeInt(min = 1, max = 3600)
         public int readyTtlSeconds = 120;

@@ -89,6 +89,14 @@ public final class PacingView {
         ApiHotspots.set(dimension, chunkPositions);
     }
 
+    public static int requestTerrain(int dimension, long[] chunkPositions) {
+        return TerrainPipeline.requestTerrain(dimension, chunkPositions);
+    }
+
+    public static void releaseTerrain(int requestId) {
+        TerrainPipeline.releaseTerrain(requestId);
+    }
+
     public static boolean providesPopulateRelight() {
         return com.apocollis.chunksteward.config.ChunkStewardConfig.features.populateHold;
     }

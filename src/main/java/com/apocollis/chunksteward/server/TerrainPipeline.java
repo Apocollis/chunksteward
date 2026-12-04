@@ -52,6 +52,21 @@ public final class TerrainPipeline {
     private static volatile boolean loliBlocked;
     private static volatile int pausedDimension = Integer.MIN_VALUE;
     private static volatile PipelineJob[] snapshot = NO_JOBS;
+    /** Chunk sets other mods asked for through {@code ChunkStewardAPI.requestTerrain} (version 8). */
+    private static final ApiTerrainRequests API_REQUESTS = new ApiTerrainRequests();
+    private static final ApiTerrainRequests.View API_VIEW = new ApiTerrainRequests.View() {
+        @Override
+        public boolean done(int dimension, int x, int z) {
+            WorldServer world = DimensionManager.getWorld(dimension);
+            return world == null || GeneratedCache.known(dimension, x, z)
+                    || StageGate.peek(world.getChunkProvider(), x, z) != null;
+        }
+
+        @Override
+        public boolean ready(int dimension, int x, int z) {
+            return TerrainPipeline.ready(DimensionManager.getWorld(dimension), x, z);
+        }
+    };
     private static final ConcurrentLinkedDeque<PipelineKey> SPECULATIVE_READY = new ConcurrentLinkedDeque<PipelineKey>();
     private static double installEma;
     private static boolean installPrimed;
@@ -147,6 +162,106 @@ public final class TerrainPipeline {
         return !ready(world, x, z);
     }
 
+    // ---- spawn prep (see SpawnPrep) ---------------------------------------------------------------------------------
+
+    /** Starts the workers and their generator copies before the first tick. False when this world is not served. */
+    static boolean startForPrep(WorldServer world) {
+        synchronized (LOCK) {
+            startIfEngaged();
+            if (!run) {
+                return false;
+            }
+            ensureGenerators();
+            return serving(world);
+        }
+    }
+
+    static long installedCount() {
+        return TABLE.installed.get();
+    }
+
+    /** True when a prep chunk needs no job: loaded, on disk, or a worker result already waits. */
+    static boolean prepSkip(WorldServer world, int x, int z) {
+        int dimension = world.provider.getDimension();
+        return API_VIEW.done(dimension, x, z) || ready(world, x, z);
+    }
+
+    /**
+     * What {@link #rank} does for a tick, for the prep loop: these chunks, in order, become the ranked window, with their
+     * biome snapshots taken now. Server thread, no tick needed.
+     */
+    static void prepRank(int dimension, List<int[]> window) {
+        synchronized (LOCK) {
+            if (!run || GUARD.cap() <= 0) {
+                return;
+            }
+            Set<PipelineKey> keep = new HashSet<PipelineKey>();
+            List<PipelineJob> ranked = new ArrayList<PipelineJob>(window.size());
+            for (int[] target : window) {
+                if (keep.add(new PipelineKey(dimension, target[0], target[1]))) {
+                    ranked.add(enqueue(dimension, target[0], target[1], false));
+                }
+            }
+            TABLE.dropQueuedExcept(keep);
+            snapshot = ranked.toArray(NO_JOBS);
+            takeBiomeSnapshots(snapshot);
+            CURSOR.set(0);
+            wakeWorkers();
+        }
+    }
+
+    /**
+     * The state reset at "server starting", which fires after the spawn prep. The workers, their generator copies and the
+     * job table stay (spawn prep started them; leftover jobs are dropped by the first ranking and results for loaded
+     * chunks by the sweep); what belongs to the session's timing and requests starts clean. {@link #reset} is the full one.
+     */
+    static void resetForNewSession() {
+        synchronized (LOCK) {
+            HINTS.clear();
+            API_REQUESTS.clear();
+            installEma = 0.0;
+            installPrimed = false;
+            pausedDimension = Integer.MIN_VALUE;
+            sampling = false;
+            wallAccum = 0L;
+            ratioEma = 0.0;
+            ratioPrimed = false;
+        }
+    }
+
+    /**
+     * {@code ChunkStewardAPI.requestTerrain}: the workers generate these chunks of one dimension, first one first. Returns
+     * the request id, or 0 when the pipeline does not serve the dimension, the config refuses, or every chunk is loaded or
+     * on disk already. Server thread.
+     */
+    static int requestTerrain(int dimension, long[] chunks) {
+        ChunkStewardConfig.Pipeline pipeline = ChunkStewardConfig.pipeline;
+        if (!pipeline.acceptApiTerrain || chunks == null || chunks.length == 0 || !run) {
+            return 0;
+        }
+        WorldServer world = DimensionManager.getWorld(dimension);
+        if (world == null || !serving(world)) {
+            return 0;
+        }
+        boolean wanted = false;
+        for (long packed : chunks) {
+            if (!API_VIEW.done(dimension, net.minecraft.util.math.ChunkPos.getX(packed),
+                    net.minecraft.util.math.ChunkPos.getZ(packed))) {
+                wanted = true;
+                break;
+            }
+        }
+        if (!wanted) {
+            return 0;
+        }
+        return API_REQUESTS.add(dimension, chunks, System.nanoTime(), pipeline.apiRequestSeconds * 1_000_000_000L,
+                pipeline.apiMaxChunks, pipeline.apiMaxChunks * 4);
+    }
+
+    static void releaseTerrain(int id) {
+        API_REQUESTS.release(id);
+    }
+
     static PipelineTable table() {
         return TABLE;
     }
@@ -159,6 +274,7 @@ public final class TerrainPipeline {
             CHUNKS.clear();
             SPECULATIVE_READY.clear();
             HINTS.clear();
+            API_REQUESTS.clear();
             installEma = 0.0;
             installPrimed = false;
             GENERATORS.clear();
@@ -334,9 +450,11 @@ public final class TerrainPipeline {
         if (!run || killed || loliBlocked) {
             return null;
         }
-        return PipelineStats.reportAndReset(TABLE, threads.length, GUARD.cap(), TABLE.count(PipelineJob.QUEUED),
+        String line = PipelineStats.reportAndReset(TABLE, threads.length, GUARD.cap(), TABLE.count(PipelineJob.QUEUED),
                 TABLE.count(PipelineJob.CLAIMED_WORKER) + TABLE.count(PipelineJob.CLAIMED_MAIN), TABLE.readyCount(),
                 threads.length);
+        String api = API_REQUESTS.reportAndReset();
+        return api == null ? line : line + "; " + api;
     }
 
     private static boolean engaged() {
@@ -460,6 +578,7 @@ public final class TerrainPipeline {
             return null;
         }
         int dimension = world.provider.getDimension();
+        SpawnPrep.onGenerate(dimension, x, z);
         PipelineKey key = new PipelineKey(dimension, x, z);
         String tag = GenCause.current();
         if (tag == null) {
@@ -655,6 +774,7 @@ public final class TerrainPipeline {
         SPECULATIVE_READY.remove(key);
         noteInstall(System.nanoTime() - started);
         PipelineStats.installed(job);
+        API_REQUESTS.installed(dimension, x, z);
         return chunk;
     }
 
@@ -802,6 +922,13 @@ public final class TerrainPipeline {
         for (Scored scored : found) {
             wanted.add(new PipelineKey(scored.dimension, scored.x, scored.z));
         }
+        ApiTerrainRequests.Wanted apiWanted = null;
+        if (!API_REQUESTS.empty()) {
+            ChunkStewardConfig.Pipeline pipeline = ChunkStewardConfig.pipeline;
+            apiWanted = API_REQUESTS.collect(pipeline.apiWindow, pipeline.apiMaxReady, System.nanoTime(), API_VIEW);
+            // A result a mod asked for must outlive the idle sweep while its request lives.
+            wanted.addAll(apiWanted.keep);
+        }
         demanded = wanted;
         int limit = Math.max(1, ChunkStewardConfig.pipeline.maxInFlight);
         // Every chunk inside the emergency radius is ranked, not only the first maxInFlight: at flight speed that radius
@@ -820,9 +947,22 @@ public final class TerrainPipeline {
             ranked.add(enqueue(scored.dimension, scored.x, scored.z, false));
             keep.add(new PipelineKey(scored.dimension, scored.x, scored.z));
         }
-        if (ChunkStewardConfig.pipeline.speculative && players < limit) {
+        // Mod requests rank after the players and ahead of speculative work. They have their own window, so a long run of
+        // player chunks cannot starve a footprint the mod is loading right now.
+        int api = 0;
+        if (apiWanted != null) {
+            for (int[] target : apiWanted.queue) {
+                if (!keep.add(new PipelineKey(target[0], target[1], target[2]))) {
+                    continue;
+                }
+                ranked.add(enqueue(target[0], target[1], target[2], false));
+                api++;
+            }
+        }
+        int used = players + api;
+        if (ChunkStewardConfig.pipeline.speculative && used < limit) {
             List<int[]> extra = new ArrayList<int[]>();
-            int room = limit - players;
+            int room = limit - used;
             extra.addAll(HINTS.collect(room, System.nanoTime(), TerrainPipeline::hintNotNeeded));
             if (extra.size() < room) {
                 IdlePreload.collectSpeculative(extra, room);
@@ -830,8 +970,8 @@ public final class TerrainPipeline {
             if (extra.size() < room) {
                 Stage2Pregen.collectSpeculative(extra, room - extra.size());
             }
-            int kept = PipelineRank.speculativeKept(players, extra.size(), limit);
-            for (int i = 0; i < extra.size() && ranked.size() < players + kept; i++) {
+            int kept = PipelineRank.speculativeKept(used, extra.size(), limit);
+            for (int i = 0; i < extra.size() && ranked.size() < used + kept; i++) {
                 int[] target = extra.get(i);
                 PipelineKey key = new PipelineKey(target[0], target[1], target[2]);
                 if (!keep.add(key)) {
